@@ -68,8 +68,8 @@ PRESENCIAL = ["plantoes", "plantao", "por quilometro", "r$/km", "deslocamento", 
 # TC, RM e MMG: repasse ao radiologista dividido por 0,81 (19% de impostos e comissões).
 PISOS = [("RX", ["raio-x", "raio x", "raios x", "radiograf", " rx "], 10.00),
          ("MMG", ["mamograf"], 22.22),
-         ("TC", ["tomograf"], 43.21),
-         ("RM", ["ressonanc"], 61.73)]
+         ("TC", ["tomograf"], 49.00),
+         ("RM", ["ressonanc"], 89.00)]
 DESCARTE_FASE = "Descartado"
 DESCARTE_MOTIVO = "Ruído do radar PNCP da nuvem (fora do filtro de telelaudo)"
 URL = "https://pncp.gov.br/api/search/"
