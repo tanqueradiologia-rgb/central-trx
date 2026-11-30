@@ -65,7 +65,7 @@ PRESENCIAL = ["plantoes", "plantao", "por quilometro", "r$/km", "deslocamento", 
               "com sedacao", "contrastado", "clinicas medicas", "estrutura fisica", "locacao de", "comodato",
               "instalacao, operacao"]
 # Piso de venda por laudo (nunca abaixo). RX: decisão do Marcos em 01/10/2026 (R$ 10,00).
-# TC, RM e MMG: repasse ao radiologista dividido por 0,81 (19% de impostos e comissões).
+# TC e RM: mínimo aceito pelo Marcos em 30/11/2026 (recuo máximo do HUC). MMG: repasse dividido por 0,81.
 PISOS = [("RX", ["raio-x", "raio x", "raios x", "radiograf", " rx "], 10.00),
          ("MMG", ["mamograf"], 22.22),
          ("TC", ["tomograf"], 49.00),
