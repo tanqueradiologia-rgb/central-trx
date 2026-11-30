@@ -622,9 +622,26 @@ def producao_socios(path):
     # Despesa com data (Marcos, 20/11/2026): a chave "despesa_x desde AAAA-MM" troca o valor da
     # despesa_x a partir daquele mes, sem mexer nos meses anteriores. Assim um aumento marcado
     # para o futuro entra sozinho na virada do mes e o historico nao muda.
+    # Gestao dos contratos (reuniao dos socios de 21/11/2026; na regua desde 30/11/2026): o gestor
+    # recebe pct_gestao da receita liquida de imposto de cada contrato, com teto_gestao_contrato por
+    # contrato e teto_gestao_geral no mes. "gestao_grupo NOME" junta varias siglas num contrato so
+    # (o ISGH inteiro conta como um). Com pct_gestao preenchido, as chaves despesa_gestor* deixam de
+    # entrar na despesa fixa, para o gestor nao ser contado duas vezes. Sem a chave, nada muda.
+    pct_gestao = num(par.get("pct_gestao")) or 0.0
+    teto_gest_ctr = num(par.get("teto_gestao_contrato"))
+    teto_gest_geral = num(par.get("teto_gestao_geral"))
+    grupo_gestao = {}
+    for k, v in par.items():
+        m = re.match(r"^gestao_grupo\s+(.+)$", k)
+        if m:
+            for s in re.split(r"[;,]", txt(v)):
+                if s.strip():
+                    grupo_gestao[s.strip().upper()] = m.group(1).strip().upper()
     desp_base, desp_desde = {}, {}
     for k, v in par.items():
         if not k.startswith("despesa_") or k == "despesa_fixa_mes":
+            continue
+        if pct_gestao > 0 and k.startswith("despesa_gestor"):
             continue
         n = num(v)
         m = re.match(r"^(despesa_.+?)\s+desde\s+(\d{4}-\d{2})$", k)
@@ -711,6 +728,7 @@ def producao_socios(path):
 
     # ---- lancamentos
     gente = {}
+    rec_ctr = {}
 
     def pega(per, nome):
         # Mesmo medico com e sem acento (Vinicius x Vinícius) e uma pessoa so: a chave ignora
@@ -761,6 +779,10 @@ def producao_socios(path):
         ctr = txt(d.get("Contrato"), 40)
         if ctr:
             g["ctr"].add(ctr)
+        if mod != "ADM":
+            cg = grupo_gestao.get(ctr.strip().upper(), ctr.strip().upper() or "SEM CONTRATO")
+            rec_ctr.setdefault(per, {})
+            rec_ctr[per][cg] = rec_ctr[per].get(cg, 0.0) + (num(d.get("Receita")) or 0.0)
         if not g["obs"]:
             g["obs"] = txt(d.get("Obs"), 220)
         if g["l"] is None:
@@ -878,7 +900,16 @@ def producao_socios(path):
         fixa_de = mes_seguinte(per) if (retem_seguinte and re.match(r"^\d{4}-\d{2}$", per)) else per
         desp, fixa_mes = despesas_do(fixa_de)
         aporte, extra = aporte_mes.get(per, 0.0), extra_mes.get(per, 0.0)
-        sobra = liq_tot + aporte - fixa_mes - extra - rep_tot - adm_tot - rt_ret
+        gestao, gestao_teto = 0.0, False
+        if pct_gestao > 0:
+            for _, rc in sorted(rec_ctr.get(per, {}).items()):
+                v = rc * (1 - imposto_pct / 100.0) * pct_gestao / 100.0
+                if teto_gest_ctr and v > teto_gest_ctr:
+                    v, gestao_teto = teto_gest_ctr, True
+                gestao += v
+            if teto_gest_geral and gestao > teto_gest_geral:
+                gestao, gestao_teto = teto_gest_geral, True
+        sobra = liq_tot + aporte - fixa_mes - extra - gestao - rep_tot - adm_tot - rt_ret
         n_soc = int(socios_sobra) if socios_sobra and socios_sobra > 0 else len(socios)
         ue_soc = sum(g["ue"] for g in socios)
         soc_saida = [x for x in saida if x["socio"]]
@@ -937,6 +968,7 @@ def producao_socios(path):
             x["liq"] = round(x["rep"] + x["adm"] + q + x["cred"], 2)
         acerto = {"rec": round(rec_tot, 2), "liq": round(liq_tot, 2), "fixa": round(fixa_mes, 2), "fixa_de": fixa_de if fixa_de != per else None,
                   "aporte": round(aporte, 2), "extra": round(extra, 2),
+                  "gestao": round(gestao, 2), "gestao_pct": pct_gestao, "gestao_teto": gestao_teto,
                   "rep": round(rep_tot, 2), "adm": round(adm_tot, 2),
                   "adm_un": sum(x["admun"] or 0 for x in saida),
                   "valor_adm": valor_adm, "rt": round(rt_ret, 2), "rt_pct": rt_pct,

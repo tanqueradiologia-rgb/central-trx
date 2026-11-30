@@ -1,5 +1,9 @@
 /**
- * Central TRX · Edição — v19 (29/11/2026): o roteiro comercial deixa de ficar embutido neste arquivo e
+ * Central TRX · Edição — v20 (30/11/2026): repasse do abdome total pelo par. A página manda quantas
+ *   linhas de abdome total cada médico laudou (campo at) e producaoLancar aplica meio par por linha,
+ *   lendo repasse_abdome_total_<MOD> (e a exceção "repasse_abdome_total_<MOD>: Nome") da Producao_Params.
+ *   Sem a chave, nada muda. A coronária entra como modalidade ACOR (repasse_padrao_ACOR).
+ *   v19 (29/11/2026): o roteiro comercial deixa de ficar embutido neste arquivo e
  *   passa a ser lido da aba Roteiro da Pipeline Licitações (cache de 10 minutos).
  *   v18 (20/11/2026): relatório, banco de entregas e produção POR HOSPITAL e
  *   por modalidade. entregaGuardar aceita contrato e modalidade (a RM do HRVJ segue na aba
@@ -201,7 +205,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 19 };
+    else if (p.action === 'versao') out = { versao: 20 };
     else if (p.action === 'entregaGuardar') out = entregaGuardar(p.cred, p.e);
     else if (p.action === 'medicaoGravar') out = medicaoGravar(p.cred, p.m);
     else throw new Error('Ação desconhecida.');
@@ -746,9 +750,13 @@ function producaoLancar(cred, d) {
       linha[idx['No_prazo']] = '';
       linha[idx['Horas_medianas']] = '';
       linha[idx['Receita']] = Number(l.receita) || 0;
-      linha[idx['Repasse']] = Math.round((Number(l.exames) || 0) * repasseDe_(l.medico, regua, modalidade) * 100) / 100;
+      // v20: cada linha de abdome total vale meio par (o hospital abre dois pedidos por exame)
+      const ex = Number(l.exames) || 0, base = repasseDe_(l.medico, regua, modalidade);
+      const par = parAbdomeTotal_(l.medico, regua, modalidade);
+      const at = par === null ? 0 : Math.max(0, Math.min(ex, Math.floor(Number(l.at) || 0)));
+      linha[idx['Repasse']] = Math.round(((ex - at) * base + at * (par || 0) / 2) * 100) / 100;
       linha[idx['Fator']] = 1;
-      linha[idx['Obs']] = String(l.obs || '').slice(0, 220);
+      linha[idx['Obs']] = (String(l.obs || '') + (at ? '; ' + at + ' de abdome total, par a R$ ' + par : '')).slice(0, 220);
       return linha;
     });
     const inicio = sh.getLastRow() + 1;
@@ -769,12 +777,15 @@ function reguaProd_() {
   const sh = SpreadsheetApp.openById(LICIT_ID).getSheetByName('Producao_Params');
   if (!sh) throw new Error('A aba Producao_Params nao existe na Pipeline Licitacoes.');
   const vals = sh.getRange(1, 1, sh.getLastRow(), 2).getDisplayValues();
-  const r = { padrao: null, porMedico: {}, padraoMod: {}, porMedicoMod: {}, socios: [], lancadores: [] };
+  const r = { padrao: null, porMedico: {}, padraoMod: {}, porMedicoMod: {}, parAT: {}, parATMedico: {}, socios: [], lancadores: [] };
   const num = function (v) { const n = parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return isNaN(n) ? null : n; };
   vals.forEach(function (l) {
     const k = String(l[0]).trim(), v = String(l[1]).trim(), kl = k.toLowerCase();
     const mMod = /^repasse_([a-z]{2,4}):(.*)$/.exec(kl);
-    if (kl === 'repasse_padrao') r.padrao = num(v);
+    // v20: repasse do PAR de abdome total. "repasse_abdome_total_TC" e o padrao; com ": Nome" e a excecao
+    const mAT = /^repasse_abdome_total_([a-z]{2,4})\s*(?::(.*))?$/.exec(kl);
+    if (mAT) { const n = num(v), md = mAT[1].toUpperCase(); if (n !== null) { if (mAT[2] === undefined) r.parAT[md] = n; else { r.parATMedico[md] = r.parATMedico[md] || {}; r.parATMedico[md][semAcento_(k.slice(k.indexOf(':') + 1))] = n; } } }
+    else if (kl === 'repasse_padrao') r.padrao = num(v);
     // v18: repasse por modalidade. "repasse_padrao_TC" e o padrao da TC; "repasse_TC: Nome" e a excecao por medico
     else if (kl.indexOf('repasse_padrao_') === 0) { const n = num(v); if (n !== null) r.padraoMod[kl.slice(15).toUpperCase()] = n; }
     else if (mMod) { const n = num(v), md = mMod[1].toUpperCase(); if (n !== null) { r.porMedicoMod[md] = r.porMedicoMod[md] || {}; r.porMedicoMod[md][semAcento_(k.slice(k.indexOf(':') + 1))] = n; } }
@@ -795,6 +806,13 @@ function repasseDe_(nome, r, modalidade) {
   if (r.padraoMod[md] === undefined) throw new Error('Falta a linha repasse_padrao_' + md + ' na Producao_Params. Sem ela a producao de ' + md + ' nao e lancada. Fale com o Marcos.');
   const pm = r.porMedicoMod[md] || {};
   return pm[k] !== undefined ? pm[k] : r.padraoMod[md];
+}
+/** Repasse do par de abdome total na modalidade, ou null quando a regua nao traz a chave. */
+function parAbdomeTotal_(nome, r, modalidade) {
+  let md = String(modalidade || 'RM').trim().toUpperCase(); if (md === 'MR') md = 'RM'; if (md === 'CT') md = 'TC';
+  const pm = r.parATMedico[md] || {}, k = semAcento_(nome);
+  if (pm[k] !== undefined) return pm[k];
+  return r.parAT[md] !== undefined ? r.parAT[md] : null;
 }
 function ehSocio_(nome, r) { const k = semAcento_(nome); return r.socios.some(function (x) { return k.indexOf(x) >= 0; }); }
 
