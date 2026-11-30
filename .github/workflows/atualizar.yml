@@ -1,0 +1,169 @@
+name: Atualizar Central TRX
+
+on:
+  schedule:
+    # Horários fixos em minuto quebrado (m120, 05/11/2026): o agendador do GitHub descarta
+    # a maior parte dos gatilhos de alta frequência em repositório público (o */10 rodava
+    # 7 a 8 vezes por dia, não 144). Pedir pouco e fora do minuto cheio aumenta a chance
+    # de cada rodada ser atendida. 06h13 às 18h13 de Brasília, de 2 em 2 horas (UTC-3).
+    - cron: "13 9,11,13,15,17,19,21 * * *"
+    - cron: "37 * * * *"     # rodada de hora em hora que também roda o radar PNCP
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# A rodada que gera os dados entra numa fila de uma só (nunca duas ao mesmo tempo).
+# A publicação fica num job separado, com o ambiente github-pages e cancel-in-progress:
+# se uma publicação ficar presa esperando o ambiente (aconteceu em 01/10 e 06/10), a
+# próxima a cancela sozinha e a Central não para mais.
+concurrency:
+  group: central-dados
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências
+        run: pip install --quiet google-auth google-api-python-client openpyxl cryptography
+      - name: Baixar as planilhas
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+        run: python scripts/buscar_planilhas.py
+      # Se a sincronização falhar, a página continua sendo publicada com o que já está
+      # na planilha Google de licitações; a falha aparece em vermelho no Actions.
+      - name: Recalcular Trilha e Score na planilha Google de licitações
+        id: sync
+        continue-on-error: true
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+        run: |
+          python scripts/sincronizar_licitacoes.py
+      # Radar PNCP na nuvem: de hora em hora (e em toda rodada manual ou por push).
+      - name: Radar PNCP (editais abertos de telerradiologia)
+        id: radar
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "${{ github.event.schedule }}" = "37 * * * *" ]; then
+            python scripts/radar_pncp.py
+          else
+            echo "Radar roda só na rodada de hora em hora (cron 37)."
+          fi
+      - name: Ler a planilha Google de licitações
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+        run: python scripts/buscar_planilhas.py --so-licitacoes
+      # Roteiro comercial (29/11/2026): mora na aba Roteiro da Pipeline Licitações, não no repositório.
+      - name: Ler o roteiro da planilha
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+        run: python scripts/roteiro_planilha.py
+      # Medição do fluxo (Kanban, 27/11/2026): compara a Fase de cada linha com a da rodada anterior,
+      # registra as passagens e a foto do dia nas abas Fluxo_Estado, Fluxo_Transicoes e Fluxo_Fotos da
+      # Pipeline Licitações e deixa os números em fluxo.json. Se falhar, a página sai sem o bloco de fluxo.
+      - name: Medir o fluxo (passagens de fase, foto do dia e tempo por etapa)
+        id: fluxo
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+        run: python scripts/fluxo.py
+      - name: Gerar os dados da página
+        run: |
+          set -a; . ./mods.env; set +a
+          python scripts/gerar_roteiro.py
+          python scripts/build_central.py --pipeline pipeline.json --licitacoes licitacoes.json \
+            --saida site/dados_central.js --mod-pipeline "$MOD_PIPELINE" --mod-licitacoes "$MOD_LICIT_SHEET" \
+            --documentos documentos.json --destaque destaque_isgh.json --dossie isgh_dossie.json \
+            --producao producao.json --contratos contratos.json --mural mural.json --tarefas tarefas.json --equipe equipe.json --objetivos objetivos.json --entregas entregas_hrvj.json --fluxo fluxo.json
+      - name: Verificação automática (motores e regras)
+        run: |
+          set -a; . ./mods.env; set +a
+          python scripts/verificar_central.py
+      # Avisos no zap da equipe (regra de 15/11/2026): item novo na Central que pede
+      # notificação vira mensagem no WhatsApp pelo número da TRX. Sem os segredos ZAP_*
+      # o passo não faz nada. O estado (data/avisos_state.json) é comitado com [skip ci].
+      - name: Avisos da Central no zap da equipe
+        continue-on-error: true
+        env:
+          ZAP_AISENSY_KEY: ${{ secrets.ZAP_AISENSY_KEY }}
+          ZAP_TOKEN: ${{ secrets.ZAP_TOKEN }}
+          ZAP_PHONE_ID: ${{ secrets.ZAP_PHONE_ID }}
+          ZAP_CONTATOS: ${{ secrets.ZAP_CONTATOS }}
+        run: |
+          python scripts/avisos_zap.py
+          if [ -n "$(git status --porcelain data/avisos_state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add data/avisos_state.json
+            git commit -m "avisos zap: estado da rodada [skip ci]"
+            git pull --rebase origin main && git push origin main
+          fi
+      # Os dados só saem cifrados: dados_central.js, saude.js e roteiro.js viram central.enc
+      # e são apagados de site/. Sem o segredo CENTRAL_SENHA a rodada falha e nada é publicado.
+      - name: Cifrar os dados da Central com a senha da equipe
+        env:
+          CENTRAL_SENHA: ${{ secrets.CENTRAL_SENHA }}
+        run: python scripts/cifrar_central.py
+      - name: Avisar se a sincronização falhou
+        if: steps.sync.outcome == 'failure'
+        run: echo "::warning::A sincronização com a planilha de licitações falhou nesta rodada; a página saiu com os dados da planilha como estavam."
+      - name: Avisar se a medição do fluxo falhou
+        if: steps.fluxo.outcome == 'failure'
+        run: echo "::warning::A medição do fluxo falhou nesta rodada; a página saiu sem os números de fluxo."
+      - name: Avisar se o radar PNCP falhou
+        if: steps.radar.outcome == 'failure'
+        run: echo "::warning::O radar PNCP falhou nesta rodada."
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  publicar:
+    needs: atualizar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: central-publicar
+      cancel-in-progress: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  # O GitHub desliga agendamentos de repositórios sem atividade por 60 dias.
+  # Este passo mensal registra atividade para a atualização nunca parar.
+  manter-ativo:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Registrar atividade no dia 1
+        run: |
+          if [ "$(date -u +%d)" = "01" ] && [ "$(date -u +%H%M)" \< "0010" ]; then
+            date -u +%Y-%m-%d > .ativo
+            git config user.name "central-trx-bot"
+            git config user.email "actions@users.noreply.github.com"
+            git add .ativo && git commit -m "Manter agendamento ativo" && git push || true
+          fi

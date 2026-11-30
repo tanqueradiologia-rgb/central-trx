@@ -1,0 +1,57 @@
+{
+  "_sobre": "Regras do fluxo (Kanban) da Central TRX, criadas em 27/11/2026. A rodada lê este arquivo em scripts/fluxo.py e a página recebe a cópia dentro dos dados cifrados. Mudança de limite ou de prazo passa pelo Marcos, como a régua da Dor.",
+  "fila": {
+    "clinicas": [
+      "Mapeando",
+      "Pesquisando decisor"
+    ],
+    "licitacoes": [
+      "Mapeado"
+    ],
+    "quadro": [
+      "Em aberto"
+    ],
+    "documentos": [
+      "Em dia"
+    ]
+  },
+  "_fila": "Fases de fila: o item ainda não foi puxado. Não contam como trabalho em andamento nem ganham selo de dias parado.",
+  "limites": {
+    "clinicas": 0,
+    "licitacoes": null,
+    "quadro": null,
+    "documentos": null,
+    "fazendo_por_pessoa": 3
+  },
+  "_limites": "Limite único por frente (teto de itens em andamento). null = teto provisório, o que estava em andamento na primeira foto da medição. 0 = sem teto, por decisão do Marcos. Clínicas não têm teto (Marcos, 27/11/2026). O limite avisa, não trava.",
+  "alerta_dias": {
+    "padrao": {
+      "atencao": 14,
+      "parado": 30
+    },
+    "clinicas": {
+      "1": {
+        "atencao": 21,
+        "parado": 35
+      }
+    },
+    "documentos": {
+      "1": {
+        "atencao": 31,
+        "parado": 31
+      },
+      "2": {
+        "atencao": 7,
+        "parado": 15
+      }
+    }
+  },
+  "_alerta_dias": "Faixa provisória de dias na etapa, usada só enquanto a etapa não tem histórico. A etapa 1 das clínicas usa os 21 dias da cadência de 6 toques. Com 8 passagens medidas ou mais, a faixa passa a ser o percentil 70 (atenção) e o percentil 85 (parado) do tempo real da etapa. Nos documentos, A vencer não alarma por dias na coluna (quem manda é a validade); Vencido entra em atenção com 7 dias em regularização e em parado com 15.",
+  "amostra_minima": 8,
+  "previsao": {
+    "semanas_minimas": 8,
+    "horizonte_semanas": 4,
+    "simulacoes": 10000
+  },
+  "_coordenacao": "A coordenação por cliente é a sétima coluna do roteiro das particulares (Marcos, 27/11/2026): junta clínica e processo Em operação e contrato Ativo; aluguel fica de fora."
+}
