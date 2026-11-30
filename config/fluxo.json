@@ -53,5 +53,9 @@
     "horizonte_semanas": 4,
     "simulacoes": 10000
   },
-  "_coordenacao": "A coordenação por cliente é a sétima coluna do roteiro das particulares (Marcos, 27/11/2026): junta clínica e processo Em operação e contrato Ativo; aluguel fica de fora."
+  "_coordenacao": "A coordenação por cliente é a sétima coluna do roteiro das particulares (Marcos, 27/11/2026): junta clínica e processo Em operação e contrato Ativo; aluguel fica de fora.",
+  "sem_toque": {
+    "clinicas": "fim_da_fila"
+  },
+  "_sem_toque": "Decisão do Marcos em 30/11/2026: clínica em andamento que passa da faixa de parado sem toque volta para o fim da fila (fase de fila, atrás das que já estão lá). Regra registrada; a rodada ainda não move a linha sozinha, porque a conta de serviço só lê a planilha de clínicas. Até a passagem automática existir, a Carla faz a volta pelo app quando o selo ficar vermelho."
 }

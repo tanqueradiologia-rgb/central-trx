@@ -53,6 +53,9 @@ FORA = ["equipament", "mamografo", "aparelho de raio", "aquisicao", "compra de",
 # ("sem laudo no objeto") para a Carla conferir, em vez de herdar a Faixa do órgão (m81).
 LAUDO = ["laudo", "telerradiolog", "teleradiolog", "telediagnost", "a distancia", "remot", "interpretacao",
          "pacs", "telemedicina"]
+# Nunca é da TRX, mesmo que o texto esbarre em palavra de imagem (m148, 30/11/2026: telefonia fixa
+# da Marinha entrou como PREGAO com encaixe alta).
+NUNCA = ["telefonia", "telefonic", " stfc ", "fixo-fixo", "fixo-movel", "comutado"]
 # Laudo de ECG sem exame de imagem não é da TRX, mesmo com "telerradiologia" no texto.
 ECG = ["eletrocardiogra", "eletrocardiograf", " ecg "]
 MODALIDADE = ["raio-x", "raio x", "raios x", "radiograf", "tomograf", "ressonanc", "mamograf", "densitometr",
@@ -141,6 +144,8 @@ def linha_de(it, agora):
 def relevante(it):
     txt = " " + sem_acento(f"{it.get('title', '')} {it.get('description', '')}") + " "
     img = any(k in txt for k in IMAGEM)
+    if any(k in txt for k in NUNCA):
+        return False
     if any(k in txt for k in ECG) and not any(k in txt for k in MODALIDADE):
         return False
     if any(k in txt for k in FORTE) or (img and any(k in txt for k in REMOTO)):
@@ -177,22 +182,26 @@ def encaixe_texto(it):
 
 
 def checar_piso(cnpj, ano, seq):
-    """Lê os itens do PNCP e devolve a lista de itens com valor unitário abaixo do piso."""
+    """Lê os itens do PNCP e devolve (itens com valor unitário abaixo do piso, quantos itens de laudo
+    estão no piso ou acima)."""
     url = f"https://pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/itens?pagina=1&tamanhoPagina=200"
     req = urllib.request.Request(url, headers={"User-Agent": "central-trx/1.0", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as r:
         itens = json.load(r)
-    abaixo = []
+    abaixo, no_piso = [], 0
     for i in itens if isinstance(itens, list) else []:
         desc = " " + sem_acento(i.get("descricao") or "") + " "
         vu = i.get("valorUnitarioEstimado")
         if not isinstance(vu, (int, float)) or vu < 1:  # R$ 0,01 é valor simbólico, não preço
             continue
         for nome, chaves, piso in PISOS:
-            if any(k in desc for k in chaves) and vu < piso:
-                abaixo.append(f"{nome} R$ {vu:.2f} (piso R$ {piso:.2f})".replace(".", ","))
+            if any(k in desc for k in chaves):
+                if vu < piso:
+                    abaixo.append(f"{nome} R$ {vu:.2f} (piso R$ {piso:.2f})".replace(".", ","))
+                else:
+                    no_piso += 1
                 break
-    return abaixo
+    return abaixo, no_piso
 
 
 def avaliar(it):
@@ -201,10 +210,15 @@ def avaliar(it):
     m = re.match(r"^(\d{14})-1-0*(\d+)/(\d{4})$", str(it.get("numero_controle_pncp") or "").strip())
     if m:
         try:
-            abaixo = checar_piso(m.group(1), m.group(3), m.group(2))
-            if abaixo:
+            abaixo, no_piso = checar_piso(m.group(1), m.group(3), m.group(2))
+            if abaixo and not no_piso:
                 enc = "baixa"
                 motivo = (motivo + "; " if motivo else "") + "preço abaixo do piso: " + "; ".join(abaixo[:3])
+            elif abaixo:
+                # Um item abaixo do piso não rebaixa o processo inteiro (Tuntum/MA, 30/11/2026: RX com
+                # teto de R$ 19 saiu como baixa por causa da mamografia a R$ 22). Fica o aviso.
+                motivo = ((motivo + "; " if motivo else "") + "parte dos itens abaixo do piso: "
+                          + "; ".join(abaixo[:3]) + f" ({no_piso} no piso ou acima)")
             time.sleep(1)
         except Exception as e:
             print(f"  itens sem resposta para {it.get('numero_controle_pncp')}: {e}")
