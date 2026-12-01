@@ -2277,7 +2277,7 @@ const lRel = (function(){
     {sigla:"HRI",  termos:["hri","itapipoca"], cliente:"Hospital Regional de Itapipoca (HRI) · ISGH", rot:{}, pacote:{}},
     {sigla:"HUC",  termos:["huc","universitario do ceara"], cliente:"Hospital Universitário do Ceará (HUC) · ISGH", rot:{}, pacote:{}}
   ];
-  const PRECO_MOD = {RM:"99", TC:"53", RX:"5"};
+  const PRECO_MOD = {RM:"99", TC:"53", RX:"5", ACOR:"212", MMG:"23"};
   const MOD_NOME = {RM:"Ressonância Magnética (RM)", TC:"Tomografia Computadorizada (TC)", RX:"Radiografia (RX)", MMG:"Mamografia (MMG)", US:"Ultrassonografia (US)", DO:"Densitometria Óssea (DO)", ACOR:"Angiotomografia de Coronárias"};
   const MOD_ROT = m => m==="ACOR" ? "Angio de coronárias" : m;
   const suf = () => (SEL && SEL.chave!==LEGADO) ? "-"+SEL.chave : "";
@@ -2349,7 +2349,19 @@ const lRel = (function(){
   /* 25/11/2026 (regra do Marcos): angiotomografia comum fica dentro da TC. Só a angiotomografia de
      coronárias é um conjunto à parte (sigla ACOR): linha própria no relatório do hospital, banco
      de entregas, preço e fechamento próprios. */
-  const modDe = (m, desc) => { const md = modSigla(m); return (md==="TC" && sem(desc).indexOf("coronar")>=0) ? "ACOR" : md; };
+  /* 01/12/2026: arquivo sem a coluna Modalidade (ou com a célula vazia) deduz a modalidade pela
+     descrição do exame; antes tudo caía em RM e a TC sumia do fechamento. */
+  function modPelaDesc(desc){
+    const s = " "+sem(desc)+" ";
+    if(/ (tc|ct|tomografia|angiotc|angiotomografia) /.test(s) || s.indexOf("tomogr")>=0) return "TC";
+    if(/ (rm|mr|rnm|ressonancia|angiorm|angiorressonancia) /.test(s) || s.indexOf("resson")>=0) return "RM";
+    if(/ (rx|cr|dx|dr|radiografia|raio|raios) /.test(s) || s.indexOf("radiogr")>=0) return "RX";
+    if(/ (mmg|mg|mamografia) /.test(s) || s.indexOf("mamogr")>=0) return "MMG";
+    if(/ (us|usg|ultrassom|ultrassonografia) /.test(s) || s.indexOf("ultra")>=0) return "US";
+    if(/ (do|bmd|densitometria) /.test(s) || s.indexOf("densit")>=0) return "DO";
+    return "";
+  }
+  const modDe = (m, desc) => { const md = sem(m) ? modSigla(m) : (modPelaDesc(desc) || "RM"); return (md==="TC" && sem(desc).indexOf("coronar")>=0) ? "ACOR" : md; };
   const colDe = (linhas,n) => { const k = Object.keys(linhas[0]||{}).find(x=>sem(x)===sem(n)); return k||n; };
   /* 28/11/2026 (regra do Marcos): exame refinalizado conta UMA vez. Quando o mesmo número de acesso
      aparece finalizado mais de uma vez no mesmo hospital com a mesma descrição de exame, fica só a
@@ -2633,28 +2645,80 @@ const lRel = (function(){
       + assina(f.emissao) + '</div>' + rodape("Documento gerado para auditoria e controle interno"));
   }
 
+  /* 01/12/2026 (pedido do Marcos): o fechamento para nota fiscal passou a ser UM POR HOSPITAL, como
+     o relatório diário. O fechamento do HRI de 01/12 saiu só com a RM (151 laudos) e deixou as TCs
+     de fora. Cada modalidade entra com o seu preço e o seu subtotal; a nota sai pela soma. O preço
+     da modalidade selecionada é o do campo da tela; o das outras vem do que foi guardado para elas
+     ou do padrão (PRECO_MOD). Com uma modalidade só, o documento é o de sempre. */
+  function hospitalFechamento(f){
+    const rads = {}; let primeiro = "", ultimo = "";
+    const mods = gruposDoHospital().map(g=>comSel(g, d=>{
+      const kp = "trx-rel-preco"+(g.chave===LEGADO ? "" : "-"+g.chave);
+      const preco = g.chave===f.chaveSel ? f.preco : (parseFloat(String(ls(kp)||PRECO_MOD[g.mod]||"0").replace(",","."))||0);
+      const pacote = g.chave===f.chaveSel ? f.pacote : (parseInt(g.pacote,10)||0);
+      Object.keys(d.med).forEach(n=>{ rads[n]=1; });
+      if(d.primeiro && (!primeiro || ordem(d.primeiro)<ordem(primeiro))) primeiro = d.primeiro;
+      if(d.ultimo && (!ultimo || ordem(d.ultimo)>ordem(ultimo))) ultimo = d.ultimo;
+      return { g:g, mod:g.mod, nome:MOD_NOME[g.mod]||g.mod, total:d.total, preco:preco, valor:d.total*preco,
+               pacote:pacote, saldo: pacote ? Math.max(0, pacote-d.total) : null,
+               principais:d.principais, outros:d.outros, qtOutros:d.qtOutros, listaOutros:listaOutros() };
+    }));
+    return { mods:mods, primeiro:primeiro, ultimo:ultimo, radiologistas:Object.keys(rads).length,
+             total:mods.reduce((a,m)=>a+m.total,0), valor:mods.reduce((a,m)=>a+m.valor,0) };
+  }
   function docFechamento(f){
-    const saldo = f.pacote ? Math.max(0, f.pacote - D.total) : null;
+    const H = hospitalFechamento(f), M = H.mods, n = M.length;
     const par = (k,v) => '<div style="display:flex;gap:8px;margin-bottom:3px"><div style="font-family:'+CS+';font-size:9px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:'+TXT2+';width:88px;flex-shrink:0;padding-top:2px">'+esc(k)+'</div><div style="font-size:11px;line-height:1.4">'+esc(v)+'</div></div>';
+    const nomes = M.map(m=>m.nome);
+    const lista = nomes.length>1 ? nomes.slice(0,-1).join(", ")+" e "+nomes[nomes.length-1] : (nomes[0]||"");
+    const siglas = M.map(m=>MOD_ROT(m.mod)).join(", ");
+    // bloco navy: total a faturar à esquerda; à direita, laudos e valor unitário de cada modalidade
+    const colFx = (rot,val,sz) => '<div style="border-left:1px solid '+CIANO+';padding-left:'+(n>1?"14px":"20px")+';white-space:nowrap">'+kick(rot,"#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:'+(sz||"22px")+';font-weight:700;line-height:1.1;color:#fff;font-variant-numeric:tabular-nums">'+val+'</div></div>';
+    const direita = n===1
+      ? colFx("Laudos no período", String(M[0].total)) + colFx("Valor unitário", money(M[0].preco))
+      : M.map(m=>colFx((n>2 ? m.mod : MOD_ROT(m.mod))+" · "+m.total+" laudos", '<span style="white-space:nowrap">'+money(m.preco)+'<span style="font-size:10px;font-weight:400;color:#cfe1ee"> /laudo</span></span>', "17px")).join("");
+    // tabelas: uma só com a régua de sempre, ou uma por modalidade lado a lado, cada uma com subtotal
+    // as tabelas ficam empilhadas, uma por modalidade, para o nome do exame caber inteiro
+    const linhasMax = n<=2 ? 7 : 4;
+    const limpo = t => { t=String(t||""); if(t!==t.toUpperCase()) return t.charAt(0).toUpperCase()+t.slice(1);
+      t=t.replace(/^(TC|RM|RX|US|USG|MMG|DO)\s+/,"").toLowerCase(); return t.charAt(0).toUpperCase()+t.slice(1); };
+    const tabelaMod = m => {
+      const todos = m.principais.concat(m.outros).sort((a,b)=>b[1]-a[1]);
+      const pr = todos.slice(0, linhasMax), resto = todos.slice(linhasMax).reduce((a,x)=>a+x[1],0);
+      const itens = pr.concat(resto ? [["Outros tipos", resto]] : []);
+      const cel = 'padding:3px 10px;border-bottom:1px solid '+LINHA+';';
+      const th = (t,dir,w) => '<th scope="col" style="text-align:'+(dir||"left")+';padding:5px 10px;'+(w?"width:"+w+";":"")+'font-family:'+CS+';font-size:9px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:#fff">'+esc(t)+'</th>';
+      return '<table style="width:100%;border-collapse:collapse;font-size:10.5px"><thead><tr style="background:'+NAVY+';background-image:'+GRADH+'">'
+        + th(m.nome) + th("Qtd.","right","70px") + th("Valor","right","130px") + '</tr></thead><tbody>'
+        + itens.map((x,i)=>'<tr style="'+(i%2?"background:"+TINTA:"")+'"><td style="'+cel+'">'+esc(limpo(x[0]))+'</td>'
+          + '<td style="'+cel+'text-align:right;font-weight:600;color:'+NAVY+';font-variant-numeric:tabular-nums">'+x[1]+'</td>'
+          + '<td style="'+cel+'text-align:right;font-weight:600;color:'+NAVY+';font-variant-numeric:tabular-nums">'+money(x[1]*m.preco)+'</td></tr>').join("")
+        + '<tr style="background:'+NAVY+'"><td style="padding:5px 10px;font-weight:700;color:#fff;white-space:nowrap">Total '+esc(MOD_ROT(m.mod))+'</td>'
+        + '<td style="padding:5px 10px;text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+m.total+'</td>'
+        + '<td style="padding:5px 10px;text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+money(m.valor)+'</td></tr></tbody></table>';
+    };
+    const composicao = n===1 ? tabela(true, M[0].preco)
+      : '<div style="display:flex;flex-direction:column;gap:8px">'+M.map(tabelaMod).join("")+'</div>'
+        + '<div style="margin-top:8px;background:'+NAVY+';background-image:'+GRADH+';padding:7px 12px;display:flex;justify-content:space-between;align-items:center;color:#fff;font-size:11px"><span style="font-weight:700">Total da medição · '+esc(siglas)+'</span>'
+        + '<span style="font-variant-numeric:tabular-nums"><span style="font-weight:600;margin-right:18px">'+H.total+' laudos</span><span style="font-weight:700;font-size:13px">'+money(H.valor)+'</span></span></div>';
+    const saldos = M.filter(m=>m.saldo!==null).map(m=>'<li>Saldo do pacote de '+m.pacote+' laudos de '+esc(MOD_ROT(m.mod))+' após esta medição: '+m.saldo+' laudos.</li>').join("");
     return pagina(faixa("Fechamento de medição")
-      + tiras([["Cliente",f.cliente],["Medição",f.medicao],["Período apurado",D.primeiro+" a "+D.ultimo],["Emissão",f.emissao]])
+      + tiras([["Cliente",f.cliente],["Medição",f.medicao],["Período apurado",H.primeiro+" a "+H.ultimo],["Emissão",f.emissao]])
       + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:9px">'
-      + '<div>'+sec("Resumo da medição")+'<p style="margin:0;font-size:11px;line-height:1.5;text-align:left;hyphens:auto">Fechamento do período de execução dos laudos de '+esc(f.modNome)+' do hospital. Todos os exames abaixo foram finalizados, assinados com certificado digital ICP-Brasil e devolvidos ao sistema de laudos da unidade dentro do período apurado.</p></div>'
+      + '<div>'+sec("Resumo da medição")+'<p style="margin:0;font-size:11px;line-height:1.5;text-align:left;hyphens:auto">Fechamento do período de execução dos laudos de '+esc(lista)+' do hospital. Todos os exames abaixo foram finalizados, assinados com certificado digital ICP-Brasil e devolvidos ao sistema de laudos da unidade dentro do período apurado.</p></div>'
       + '<div style="background:'+NAVY+';background-image:'+GRAD+';border-radius:6px;padding:13px 22px;display:flex;align-items:center;gap:22px"><div style="flex-shrink:0">'
       + kick("Valor total a faturar",CIANO,"9px","0.14em")
-      + '<div style="margin-top:2px;font-size:36px;font-weight:700;line-height:1;color:#fff;font-variant-numeric:tabular-nums">'+money(D.total*f.preco)+'</div></div>'
-      + '<div style="margin-left:auto;display:flex;gap:22px;text-align:right">'
-      + '<div style="border-left:1px solid '+CIANO+';padding-left:20px">'+kick("Laudos no período","#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:22px;font-weight:700;line-height:1.1;color:#fff;font-variant-numeric:tabular-nums">'+D.total+'</div></div>'
-      + '<div style="border-left:1px solid '+CIANO+';padding-left:20px">'+kick("Valor unitário","#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:22px;font-weight:700;line-height:1.1;color:#fff;font-variant-numeric:tabular-nums">'+money(f.preco)+'</div></div>'
-      + '</div></div>'
-      + cartoes([[MOD_ROT(f.mod),"Modalidade"],[f.contratoRot,"Contrato"],["ICP-Brasil","Assinatura dos laudos"],[f.prazoPg,"Prazo de pagamento"]])
-      + '<div>'+sec("Composição do faturamento por tipo de exame")+tabela(true,f.preco)+'</div>'
+      + '<div style="margin-top:2px;font-size:36px;font-weight:700;line-height:1;color:#fff;font-variant-numeric:tabular-nums">'+money(H.valor)+'</div>'
+      + (n>1 ? '<div style="margin-top:3px;font-size:11px;color:#cfe1ee">'+H.total+' laudos no período</div>' : '') + '</div>'
+      + '<div style="margin-left:auto;display:flex;gap:'+(n>1?"14px":"22px")+';text-align:right">' + direita + '</div></div>'
+      + cartoes([[siglas, n>1?"Modalidades":"Modalidade"],[f.contratoRot,"Contrato"],["ICP-Brasil","Assinatura dos laudos"],[f.prazoPg,"Prazo de pagamento"]])
+      + '<div>'+sec("Composição do faturamento por tipo de exame")+composicao+'</div>'
       + '<div>'+sec("Condições de faturamento")
       + '<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
-      + '<li>Valores brutos, conforme proposta aceita. As retenções tributárias correm por conta da TRX, sem acréscimo na nota fiscal: a NF sai pelo valor unitário multiplicado pelo quantitativo.</li>'
+      + '<li>Valores brutos, conforme proposta aceita. As retenções tributárias correm por conta da TRX, sem acréscimo na nota fiscal: a NF sai pelo valor unitário multiplicado pelo quantitativo'+(n>1?", modalidade a modalidade":"")+'.</li>'
       + '<li>Medição quinzenal. Pagamento em até '+esc(f.prazoPg)+' contados da apresentação da nota fiscal.</li>'
-      + (saldo!==null?'<li>Saldo do pacote de '+f.pacote+' laudos após esta medição: '+saldo+' laudos.</li>':'')
-      + '<li>Equipe de '+D.radiologistas+' médicos radiologistas com título de especialista e RQE ativo, habilitados em telerradiologia.</li></ul></div>'
+      + saldos
+      + '<li>Equipe de '+H.radiologistas+' médicos radiologistas com título de especialista e RQE ativo, habilitados em telerradiologia.</li></ul></div>'
       + '<div style="display:grid;grid-template-columns:1.55fr 1fr;gap:22px">'
       + '<div>'+sec("Dados do prestador")
       + par("Razão social","TRX DIGNOSTICO DIGITAL LTDA")+par("CNPJ","39.686.707/0001-39")
@@ -2711,7 +2775,7 @@ const lRel = (function(){
     const abaEnt = leg ? "Entregas_HRVJ" : "Entregas_Geral";
     // um arquivo com mais de um hospital ou modalidade: a pessoa escolhe qual relatório montar
     const seletor = GRUPOS.length > 1
-      ? '<div class="pr-sec">Hospital e modalidade</div><div class="band"><p class="meta" style="margin:0 0 8px">Este arquivo traz <b>'+GRUPOS.length+'</b> conjuntos. O relatório diário sai um por hospital, com todas as modalidades dele em uma folha. O fechamento para nota fiscal, as entregas e a produção seguem por modalidade: escolha uma por vez.</p><div style="display:flex;flex-wrap:wrap;gap:8px">'
+      ? '<div class="pr-sec">Hospital e modalidade</div><div class="band"><p class="meta" style="margin:0 0 8px">Este arquivo traz <b>'+GRUPOS.length+'</b> conjuntos. O relatório diário e o fechamento para nota fiscal saem um por hospital, com todas as modalidades dele em uma folha, cada uma com o seu preço. As entregas e a produção seguem por modalidade: escolha uma por vez.</p><div style="display:flex;flex-wrap:wrap;gap:8px">'
         + GRUPOS.map((g,i)=>'<button type="button" class="rl-sel" data-i="'+i+'" style="'+(SEL&&g.chave===SEL.chave?"outline:3px solid var(--ciano,#0095bd);outline-offset:1px;font-weight:700":"opacity:.8")+'">'+esc(g.sigla)+' · '+esc(MOD_ROT(g.mod))+' ('+g.n+')</button>').join("")
         + '</div></div>'
       : '';
@@ -2739,7 +2803,7 @@ const lRel = (function(){
       + '</div></div>'
       + '<div class="pr-sec">Gerar</div><div class="band" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">'
       + '<button type="button" id="rl-diario">Relatório diário do '+esc(sig)+(gruposDoHospital().length>1?' (todas as modalidades)':'')+'</button>'
-      + '<button type="button" id="rl-fech">Fechamento para nota fiscal</button>'
+      + '<button type="button" id="rl-fech">Fechamento para nota fiscal do '+esc(sig)+(gruposDoHospital().length>1?' (todas as modalidades)':'')+'</button>'
       + '<button type="button" id="rl-prod">Atualizar a produção na Central</button>'
       + '<span class="meta" id="rl-msg"></span></div>'
       + '<p class="meta">O botão abre a janela de impressão do navegador: escolha <b>Salvar como PDF</b>. A conta do intervalo sai sozinha contra a última entrega da lista aqui embaixo. Depois de enviar o relatório, clique em <b>Guardar como última entrega</b> para que o de amanhã compare com este.</p>'
@@ -2791,8 +2855,15 @@ const lRel = (function(){
       await carregaXLSX();
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(new Uint8Array(buf), {type:"array"});
-      const sh = wb.Sheets[wb.SheetNames[0]];
-      const bruto = XLSX.utils.sheet_to_json(sh, {defval:"", raw:false});
+      /* 01/12/2026: o arquivo pode vir com uma aba por modalidade (o Relatório Nota fiscal do HRI
+         trazia a TC fora da primeira aba e o fechamento saía só com a RM). Entram todas as abas
+         que tenham a coluna "Finalizados em"; sem nenhuma, vale a primeira. */
+      let bruto = [];
+      wb.SheetNames.forEach(nm=>{
+        const js = XLSX.utils.sheet_to_json(wb.Sheets[nm], {defval:"", raw:false});
+        if(js.length && Object.keys(js[0]).some(k=>sem(k)==="finalizados em")) bruto = bruto.concat(js);
+      });
+      if(!bruto.length) bruto = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:"", raw:false});
       if(!bruto.length) throw new Error("A planilha veio vazia.");
       const lim = semRepetido(bruto), linhas = lim.linhas;
       LINHAS = linhas; GRUPOS = inventario(linhas); SEL = GRUPOS[0];
