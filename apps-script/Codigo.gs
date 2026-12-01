@@ -1,5 +1,9 @@
 /**
- * Central TRX · Edição — v20 (30/11/2026): repasse do abdome total pelo par. A página manda quantas
+ * Central TRX · Edição — v21 (01/12/2026): a medição na planilha de cobrança recebe todas as
+ *   modalidades do hospital de uma vez (RM em F, TC em G, RX em H, coronária em U da mesma linha),
+ *   porque a nota fiscal é uma só, no valor total. Cada contrato tem a sua aba: HRVJ em Medicoes,
+ *   HRI em Medicoes_HRI (aberta em 01/12/2026), os próximos em Medicoes_<sigla>.
+ *   v20 (30/11/2026): repasse do abdome total pelo par. A página manda quantas
  *   linhas de abdome total cada médico laudou (campo at) e producaoLancar aplica meio par por linha,
  *   lendo repasse_abdome_total_<MOD> (e a exceção "repasse_abdome_total_<MOD>: Nome") da Producao_Params.
  *   Sem a chave, nada muda. A coronária entra como modalidade ACOR (repasse_padrao_ACOR).
@@ -205,7 +209,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 20 };
+    else if (p.action === 'versao') out = { versao: 21 };
     else if (p.action === 'entregaGuardar') out = entregaGuardar(p.cred, p.e);
     else if (p.action === 'medicaoGravar') out = medicaoGravar(p.cred, p.m);
     else throw new Error('Ação desconhecida.');
@@ -922,51 +926,73 @@ function entregaGuardar(cred, e) {
 
 /* ---------------- medicao na planilha de cobranca (v17, 17/11/2026) ----------------
  * O fechamento para nota fiscal da aba Relatorios grava na aba Medicoes da planilha
- * "Faturamento e Cobranca HRVJ ISGH" os laudos de RM (F) e a data do relatorio (K) da medicao
- * escolhida, para a tarefa de cobranca enxergar sem ninguem digitar de novo. So F e K: Q, R e S
- * sao formulas e o resto e preenchimento da equipe.
- * m164 (28/11/2026): a coluna F guarda so os laudos do PERIODO da medicao. A aba Relatorios manda
+ * "Faturamento e Cobranca HRVJ ISGH" os laudos da medicao escolhida e a data do relatorio (K),
+ * para a tarefa de cobranca enxergar sem ninguem digitar de novo. Q, R e S sao formulas e o
+ * resto e preenchimento da equipe.
+ * m164 (28/11/2026): as colunas de laudos guardam so o PERIODO da medicao. A aba Relatorios manda
  * o acumulado do relatorio com m.acumulado = true e aqui se desconta o que ja esta nas medicoes
- * anteriores da mesma Parte (A-2 = acumulado menos A-1). Sem isso a A-1 era cobrada de novo. */
+ * anteriores da mesma Parte (A-2 = acumulado menos A-1). Sem isso a A-1 era cobrada de novo.
+ * v21 (01/12/2026, pedido do Marcos): a nota e uma so, no valor total de todas as modalidades.
+ * A medicao passa a receber todas as modalidades do hospital de uma vez (m.laudos = {RM, TC, RX,
+ * ACOR}), cada uma na sua coluna da MESMA linha: RM em F, TC em G, RX em H e coronaria em U.
+ * Cada contrato tem a sua aba: HRVJ em "Medicoes" (como sempre), os outros em "Medicoes_<sigla>"
+ * (Medicoes_HRI aberta em 01/12/2026). m.laudos numerico continua valendo como RM, para a tela antiga. */
 
 const FATUR_ID = '14i23-uo6aCZ30SM-XoSKtrqIN4dyCmcsGyFZ1RdFCTk';
+const MED_COL = { RM: 6, TC: 7, RX: 8, ACOR: 21 };
 
 function medicaoGravar(cred, m) {
   const eu = lancador_(cred);
   m = m || {};
   const numero = String(m.numero || '').trim().toUpperCase();
-  const laudos = parseInt(m.laudos, 10);
+  const contrato = String(m.contrato || 'HRVJ').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'HRVJ';
   const enviado = String(m.enviadoEm || '').trim();
-  if (!/^[AB]-\d$/.test(numero)) throw new Error('Medicao invalida (use A-1, A-2, B-1...).');
-  if (!(laudos > 0) || laudos > 100000) throw new Error('Quantidade de laudos invalida.');
+  const laudos = {};
+  if (m.laudos && typeof m.laudos === 'object') {
+    Object.keys(m.laudos).forEach(function (k) { const n = parseInt(m.laudos[k], 10); if (n > 0) laudos[String(k).toUpperCase()] = n; });
+  } else { const n = parseInt(m.laudos, 10); if (n > 0) laudos.RM = n; }
+  const mods = Object.keys(laudos);
+  if (!/^[A-Z]-\d{1,2}$/.test(numero)) throw new Error('Medicao invalida (use A-1, A-2, B-1, H-1...).');
+  if (!mods.length) throw new Error('Nenhuma quantidade de laudos para gravar.');
+  mods.forEach(function (k) { if (!MED_COL[k]) throw new Error('Modalidade sem coluna na planilha de cobranca: ' + k + '.'); if (laudos[k] > 100000) throw new Error('Quantidade de laudos invalida (' + k + ').'); });
   if (enviado && !dataBr_(enviado)) throw new Error('Data do relatorio invalida (use DD/MM/AAAA).');
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) throw new Error('A planilha esta ocupada. Tente de novo em alguns segundos.');
   try {
-    const sh = SpreadsheetApp.openById(FATUR_ID).getSheetByName('Medicoes');
-    if (!sh) throw new Error('A aba Medicoes nao existe na planilha de cobranca.');
+    const nomeAba = contrato === 'HRVJ' ? 'Medicoes' : 'Medicoes_' + contrato;
+    const sh = SpreadsheetApp.openById(FATUR_ID).getSheetByName(nomeAba);
+    if (!sh) throw new Error('A aba ' + nomeAba + ' nao existe na planilha de cobranca. Abra a aba do contrato antes de registrar a medicao.');
+    if (laudos.ACOR && sh.getLastColumn() < MED_COL.ACOR) throw new Error('A aba ' + nomeAba + ' nao tem a coluna de coronaria (U). Nada foi gravado.');
     const col = sh.getRange(1, 1, Math.min(sh.getLastRow(), 40), 1).getDisplayValues();
     let linha = 0;
     col.forEach(function (r, i) { if (String(r[0]).trim().toUpperCase() === numero) linha = i + 1; });
-    if (!linha) throw new Error('Nao achei a medicao ' + numero + ' na aba Medicoes.');
-    const antes = sh.getRange(linha, 6).getDisplayValue();
-    let gravar = laudos, anteriores = 0, deQuais = [];
-    if (m.acumulado) {
-      const parte = numero.charAt(0);
-      if (linha > 2) sh.getRange(2, 1, linha - 2, 6).getValues().forEach(function (r) {
-        const n = String(r[0]).trim().toUpperCase(), q = parseInt(r[5], 10);
-        if (n.charAt(0) === parte && /^[AB]-\d$/.test(n) && q > 0) { anteriores += q; deQuais.push(n + ' ' + q); }
-      });
-      gravar = laudos - anteriores;
-      if (!(gravar > 0)) throw new Error('O acumulado (' + laudos + ') nao passa do que ja esta nas medicoes anteriores (' + anteriores + '). Nada foi gravado.');
-    }
-    sh.getRange(linha, 6).setValue(gravar);
+    if (!linha) throw new Error('Nao achei a medicao ' + numero + ' na aba ' + nomeAba + '.');
+    const parte = numero.charAt(0);
+    const acima = linha > 2 ? sh.getRange(2, 1, linha - 2, MED_COL.ACOR).getValues() : [];
+    const resultado = {}, notas = [];
+    mods.forEach(function (k) {
+      const c = MED_COL[k], antes = sh.getRange(linha, c).getDisplayValue();
+      let gravar = laudos[k], anteriores = 0, deQuais = [];
+      if (m.acumulado) {
+        acima.forEach(function (r) {
+          const n = String(r[0]).trim().toUpperCase(), q = parseInt(r[c - 1], 10);
+          if (n.charAt(0) === parte && /^[A-Z]-\d{1,2}$/.test(n) && q > 0) { anteriores += q; deQuais.push(n + ' ' + q); }
+        });
+        gravar = laudos[k] - anteriores;
+        if (!(gravar > 0)) throw new Error('O acumulado de ' + k + ' (' + laudos[k] + ') nao passa do que ja esta nas medicoes anteriores (' + anteriores + '). Nada foi gravado.');
+      }
+      resultado[k] = { laudos: gravar, antes: antes, acumulado: laudos[k], anteriores: anteriores };
+      notas.push(gravar + ' de ' + k + (anteriores ? ' (' + laudos[k] + ' acumulados menos ' + anteriores + ' de ' + deQuais.join(', ') + ')' : '') + (antes && String(antes) !== String(gravar) ? ' (antes: ' + antes + ')' : ''));
+    });
+    // so grava depois de conferir todas as modalidades: ou entra tudo, ou nada
+    mods.forEach(function (k) { sh.getRange(linha, MED_COL[k]).setValue(resultado[k].laudos); });
     if (enviado) sh.getRange(linha, 11).setValue(enviado);
     const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm');
     const obs = sh.getRange(linha, 20);
-    obs.setValue((String(obs.getValue() || '') + ' | ' + agora + ': ' + (eu.nome || eu.email) + ' gravou ' + gravar + ' laudos de RM pela aba Relatórios'
-      + (anteriores ? ' (' + laudos + ' acumulados menos ' + anteriores + ' de ' + deQuais.join(', ') + ')' : '')
-      + (antes && String(antes) !== String(gravar) ? ' (antes: ' + antes + ')' : '') + (enviado ? ', relatório de ' + enviado : '') + '.').replace(/^ \| /, ''));
-    return { numero: numero, laudos: gravar, antes: antes, acumulado: laudos, anteriores: anteriores };
+    obs.setValue((String(obs.getValue() || '') + ' | ' + agora + ': ' + (eu.nome || eu.email) + ' gravou pela aba Relatórios ' + notas.join('; ')
+      + (enviado ? ', relatório de ' + enviado : '') + '.').replace(/^ \| /, ''));
+    // compatibilidade com a tela antiga, que le j.laudos como RM
+    const rm = resultado.RM || resultado[mods[0]];
+    return { numero: numero, contrato: contrato, aba: nomeAba, laudos: rm.laudos, antes: rm.antes, acumulado: rm.acumulado, anteriores: rm.anteriores, modalidades: resultado };
   } finally { lock.releaseLock(); }
 }

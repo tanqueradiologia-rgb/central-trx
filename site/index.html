@@ -2278,6 +2278,9 @@ const lRel = (function(){
     {sigla:"HUC",  termos:["huc","universitario do ceara"], cliente:"Hospital Universitário do Ceará (HUC) · ISGH", rot:{}, pacote:{}}
   ];
   const PRECO_MOD = {RM:"99", TC:"53", RX:"5", ACOR:"212", MMG:"23"};
+  // números de medição por contrato na planilha de cobrança (HRVJ: Parte A pacote e Parte B; HRI: H-1 a H-6)
+  const MED_NUMS = {HRVJ:["A-1","A-2","B-1","B-2","B-3","B-4","B-5","B-6"], HRI:["H-1","H-2","H-3","H-4","H-5","H-6"]};
+  const medNums = sig => MED_NUMS[sig] || [1,2,3,4,5,6].map(n=>String(sig||"X").charAt(0)+"-"+n);
   const MOD_NOME = {RM:"Ressonância Magnética (RM)", TC:"Tomografia Computadorizada (TC)", RX:"Radiografia (RX)", MMG:"Mamografia (MMG)", US:"Ultrassonografia (US)", DO:"Densitometria Óssea (DO)", ACOR:"Angiotomografia de Coronárias"};
   const MOD_ROT = m => m==="ACOR" ? "Angio de coronárias" : m;
   const suf = () => (SEL && SEL.chave!==LEGADO) ? "-"+SEL.chave : "";
@@ -2481,15 +2484,15 @@ const lRel = (function(){
   // Hospital ou modalidade que não seja a RM do HRVJ só grava com a v18: na v17 a entrega cairia no
   // banco do HRVJ e a TC sairia com o repasse da RM.
   let appVer = 0;
-  async function confereApp(){
-    const precisa = (SEL && SEL.chave!==LEGADO) ? 18 : 17;
+  async function confereApp(min){
+    const precisa = Math.max(min||0, (SEL && SEL.chave!==LEGADO) ? 18 : 17);
     if(appVer >= precisa) return;
     let j = {}; try{ const r = await fetch(EDIT_URL, {method:"POST", body: JSON.stringify({action:"versao"})}); j = await r.json(); }catch(e){ throw new Error("Não consegui falar com o app de Edição. Tente de novo."); }
     if(!j.ok || !(j.versao >= precisa)) throw new Error("O app de Edição ainda está na versão antiga. Falta o Marcos implantar a v"+precisa+"; nada foi gravado.");
     appVer = j.versao;
   }
-  async function posta(corpo){
-    await confereApp();
+  async function posta(corpo, min){
+    await confereApp(min);
     const c = credRel(); if(!c) throw new Error("Sem apelido e PIN nada é gravado.");
     corpo.cred = c;
     const r = await fetch(EDIT_URL, {method:"POST", body: JSON.stringify(corpo)});
@@ -2810,12 +2813,13 @@ const lRel = (function(){
       + '<div class="band" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><button type="button" id="rl-guardar">Guardar como última entrega</button><span class="meta">O relatório diário já guarda sozinho. Este botão serve para corrigir ou guardar sem gerar o documento.</span><span class="meta" id="rl-guardado"></span></div>'
       + '<div class="pr-sec">Produção e cobrança</div>'
       + '<div class="band"><p class="meta" style="margin:0 0 8px"><b>Atualizar a produção</b> grava na planilha a produção de <b>'+esc(md)+'</b> do <b>'+esc(sig)+'</b> em <b>'+esc(perProd)+'</b> com tudo que está neste conjunto ('+esc(D.primeiro)+' a '+esc(D.ultimo)+') e substitui o que já estava lançado para esse mês. Por isso o arquivo tem de ser o acumulado. O repasse de cada médico é aplicado pela planilha (aba Producao_Params), não por esta tela.</p>'
-      + (leg ? ''
-      + '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end"><label>Medição<br><select id="rl-mednum">'+["A-1","A-2","B-1","B-2","B-3","B-4","B-5","B-6"].map(n=>'<option'+(n===(ls("trx-rel-mednum")||"A-2")?' selected':'')+'>'+n+'</option>').join("")+'</select></label>'
-      + '<label>Laudos de RM acumulados (total do relatório)<br><input id="rl-medqt" type="number" style="width:110px" value="'+D.total+'"></label>'
-      + '<button type="button" id="rl-medgravar">Registrar a medição na planilha de cobrança</button><span class="meta" id="rl-medmsg"></span></div>'
-      + '<p class="meta" style="margin:8px 0 0">Use depois de enviar o fechamento ao hospital: grava os laudos e a data do relatório na linha da medição, e a cobrança passa a acompanhar a nota e o pagamento. O campo vem com o total acumulado do arquivo e deve ficar assim: o desconto do que já está nas medições anteriores é feito sozinho na gravação, e a planilha recebe só os laudos do período.</p>'
-        : '<p class="meta" style="margin:8px 0 0">A planilha de cobrança hoje só existe para a RM do HRVJ. A medição de '+esc(md)+' do '+esc(sig)+' ainda não tem onde ser registrada: o fechamento sai em PDF e o controle fica com o financeiro.</p>')
+      /* 01/12/2026 (pedido do Marcos): a medição vai para a planilha de cobrança com TODAS as
+         modalidades do hospital na mesma linha, porque a nota é uma só, no valor total. Cada
+         contrato tem a sua aba (HRVJ em Medicoes, HRI em Medicoes_HRI); precisa do app v21. */
+      + '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end"><label>Medição<br><select id="rl-mednum">'+medNums(sig).map(n=>'<option'+(n===(ls("trx-rel-mednum"+(leg?"":"-"+sig))||medNums(sig)[sig==="HRVJ"?1:0])?' selected':'')+'>'+n+'</option>').join("")+'</select></label>'
+      + '<div class="meta" style="max-width:420px">Laudos acumulados que vão para a linha da medição, por modalidade (total do arquivo): <b>'+esc(gruposDoHospital().map(g=>MOD_ROT(g.mod)+" "+g.n).join(" · "))+'</b></div>'
+      + '<button type="button" id="rl-medgravar">Registrar a medição do '+esc(sig)+' na planilha de cobrança</button><span class="meta" id="rl-medmsg"></span></div>'
+      + '<p class="meta" style="margin:8px 0 0">Use depois de enviar o fechamento ao hospital: grava os laudos de cada modalidade e a data do relatório na linha da medição (aba '+esc(sig==="HRVJ"?"Medicoes":"Medicoes_"+sig)+'), e a cobrança passa a acompanhar a nota e o pagamento. O desconto do que já está nas medições anteriores é feito sozinho na gravação, e a planilha recebe só os laudos do período.</p>'
       + '</div>'
       + '<div class="pr-sec">Entregas já emitidas</div>'
       + '<div class="band"><p class="meta" style="margin:0 0 8px">O número em destaque de cada relatório é a diferença contra o total da entrega anterior. A lista é a de <b>'+esc(md)+'</b> do <b>'+esc(sig)+'</b>, mora na planilha (aba '+abaEnt+') e vale para qualquer computador.</p>'
@@ -2913,11 +2917,15 @@ const lRel = (function(){
         tela(); const g2=$("#rl-guardado"); if(g2) g2.textContent = "Guardado na planilha: a entrega de "+em+" com "+D.total+" laudos de "+D.modalidade+" do "+D.sigla+". A próxima compara com ela, em qualquer computador.";
       }catch(e){ g.textContent = String((e&&e.message)||e); } });
     if($("#rl-medgravar")) $("#rl-medgravar").addEventListener("click", async ()=>{ const m=$("#rl-medmsg");
-      const numero=$("#rl-mednum").value, qt=parseInt($("#rl-medqt").value,10)||0, em=$("#rl-emissao").value||hoje();
-      if(!confirm("Registrar a medição "+numero+" a partir de "+qt+" laudos de RM acumulados, com relatório enviado em "+em+"? A planilha recebe só os laudos do período: o acumulado menos o que já está nas medições anteriores.")) return;
-      ls("trx-rel-mednum",numero); m.textContent="Gravando…";
-      try{ const j = await posta({action:"medicaoGravar", m:{numero:numero, laudos:qt, enviadoEm:em, acumulado:true}});
-        m.textContent = "Gravado na medição "+j.numero+": "+j.laudos+" laudos do período"+(j.anteriores?" ("+j.acumulado+" acumulados menos "+j.anteriores+" de medições anteriores)":"")+(j.antes&&String(j.antes)!==String(j.laudos)?" (antes estava "+j.antes+")":"")+".";
+      const numero=$("#rl-mednum").value, em=$("#rl-emissao").value||hoje();
+      const sig=(SEL&&SEL.sigla)||"HRVJ", leg=!SEL||SEL.chave===LEGADO;
+      const laudos={}; gruposDoHospital().forEach(g=>{ laudos[g.mod]=g.n; });
+      const lista=Object.keys(laudos).map(k=>laudos[k]+" de "+MOD_ROT(k)).join(", ");
+      if(!confirm("Registrar a medição "+numero+" do "+sig+" com "+lista+" (acumulados), relatório enviado em "+em+"? A planilha recebe só os laudos do período de cada modalidade: o acumulado menos o que já está nas medições anteriores.")) return;
+      ls("trx-rel-mednum"+(leg?"":"-"+sig),numero); m.textContent="Gravando…";
+      try{ const j = await posta({action:"medicaoGravar", m:{numero:numero, contrato:sig, laudos:laudos, enviadoEm:em, acumulado:true}}, 21);
+        const r=j.modalidades||{}; const partes=Object.keys(r).map(k=>r[k].laudos+" de "+MOD_ROT(k)+(r[k].anteriores?" ("+r[k].acumulado+" acumulados menos "+r[k].anteriores+" anteriores)":"")+(r[k].antes&&String(r[k].antes)!==String(r[k].laudos)?" (antes estava "+r[k].antes+")":""));
+        m.textContent = "Gravado na medição "+j.numero+" (aba "+(j.aba||"")+"): "+(partes.length?partes.join("; "):j.laudos+" laudos do período")+".";
       }catch(e){ m.textContent = String((e&&e.message)||e); } });
     $("#rl-prod").addEventListener("click", ()=>mandarProducao(msg));
   }
