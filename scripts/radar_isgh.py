@@ -104,7 +104,13 @@ def ler_unidade(browser, unidade):
         alvo.evaluate("e => e.click()")  # clique pelo DOM: o banner de cookies cobre a lista
         time.sleep(2)
         estavel(page)
-        return [dict(c, unidade=unidade) for c in page.evaluate(LEIA_CARDS) if c["titulo"]]
+        vistos, itens = set(), []
+        for c in page.evaluate(LEIA_CARDS):  # a página desenha a lista duas vezes (layouts de tela)
+            k = (c["pub"], c["titulo"], c["situacao"])
+            if c["titulo"] and k not in vistos:
+                vistos.add(k)
+                itens.append(dict(c, unidade=unidade))
+        return itens
     finally:
         page.close()
 
