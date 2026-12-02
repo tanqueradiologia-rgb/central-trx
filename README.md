@@ -105,3 +105,6 @@ Modelos da marca para a equipe: ofício, comunicado, ata, proposta e e-mail, ima
 
 ## Início (17/11/2026)
 Mural e Objetivos da semana ficam logo abaixo do painel do dia, lado a lado, em cartões maiores. Cada item do Urgente agora abre no próprio Início, com texto, dono e botões para a planilha ou para a aba de origem.
+
+## Radar ISGH (02/12/2026)
+O ISGH compra por regulamento próprio e não publica no PNCP. `scripts/radar_isgh.py` (workflow `.github/workflows/isgh.yml`) abre a página pública Contratos e compras do ISGH, filtro Contratação de serviços, escolhe cada unidade de `config/isgh.json` e grava os editais do ano na aba `ISGH_Editais` da Pipeline Licitações (uma linha por edital, nunca apagada; mudança de situação guarda a anterior). Edital novo de imagem (laudo, radiologia, TC, RM, RX, mamografia) entra também na aba Licitacoes com Origem "Radar ISGH (GitHub)" e abre uma issue de aviso no repositório. Roda às 07h41, 11h41, 15h41 e 19h41 de Brasília e de carona na rodada da Central às 08h, 12h e 16h. A primeira rodada é a linha de base e não avisa.

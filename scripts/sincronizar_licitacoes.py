@@ -41,7 +41,7 @@ CONTROLE = ["Trilha", "ID", "Sincronizado em"]
 MEDICAO = ["Eixo Janela", "Sinal de compra", "Eixo Necessidade", "Sinal operacional", "Eixo Dor",
            "O que reclamam", "Cobertura", "Medido em", "Fonte da medicao"]
 CALCULADAS = ["Score", "Faixa"]
-ORIGENS_NUVEM = {"Radar PNCP (GitHub)", "Quadro (nuvem)"}
+ORIGENS_NUVEM = {"Radar PNCP (GitHub)", "Quadro (nuvem)", "Radar ISGH (GitHub)"}
 # Desde 01/10/2026 o quadro público é mantido na nuvem (tarefa "Incremento quadro" e Monitor de e-mail
 # gravam direto na planilha). As linhas "quadro-..." do xlsx antigo deixam de sobrescrever a planilha.
 QUADRO_NA_NUVEM = True

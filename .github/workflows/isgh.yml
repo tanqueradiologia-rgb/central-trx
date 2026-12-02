@@ -1,0 +1,54 @@
+name: Radar ISGH
+
+# Radar ISGH (02/12/2026, pedido do Marcos): lê a página Contratos e compras do ISGH
+# (Contratação de serviços, unidades de config/isgh.json) e grava a aba ISGH_Editais da
+# Pipeline Licitações. Edital novo de imagem entra na aba Licitacoes e abre uma issue de aviso.
+# Duas vias de disparo, porque o GitHub descarta parte dos agendamentos de repositório público:
+# o cron próprio e a carona na rodada da Central (só às 08h, 12h e 16h de Brasília).
+on:
+  schedule:
+    - cron: "41 10,14,18,22 * * *"   # 07h41, 11h41, 15h41 e 19h41 de Brasília
+  workflow_run:
+    workflows: ["Atualizar Central TRX"]
+    types: [completed]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: radar-isgh
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Conferir o horário da carona
+        id: hora
+        run: |
+          h=$(TZ=America/Sao_Paulo date +%H)
+          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$h" != "08" ] && [ "$h" != "12" ] && [ "$h" != "16" ]; then
+            echo "roda=nao" >> "$GITHUB_OUTPUT"; echo "Carona só às 08h, 12h e 16h de Brasília."
+          else
+            echo "roda=sim" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.hora.outputs.roda == 'sim'
+      - uses: actions/setup-python@v5
+        if: steps.hora.outputs.roda == 'sim'
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências e o Chromium
+        if: steps.hora.outputs.roda == 'sim'
+        run: |
+          pip install --quiet google-auth google-api-python-client playwright
+          python -m playwright install --with-deps chromium
+      - name: Ler a página do ISGH e gravar a planilha
+        if: steps.hora.outputs.roda == 'sim'
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/radar_isgh.py
