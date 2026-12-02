@@ -12,7 +12,7 @@ editais do ano e grava tudo na aba ISGH_Editais da Pipeline Licitações TRX.
   aquisição: é assunto da TRX Comércio, só fica registrado) ou "outro".
 - Edital NOVO de classe imagem entra também na aba Licitacoes (Origem "Radar ISGH (GitHub)",
   Fase Mapeado, Responsavel Carla), aparece na Central e abre um aviso (issue) no repositório.
-- A primeira rodada é a linha de base: registra o que já existe e não avisa.
+- A primeira rodada de cada unidade é a linha de base dela: registra o que já existe e não avisa.
 
 A página monta a lista no navegador (JavaScript), por isso a leitura usa o Chromium do Playwright.
 Variável de ambiente GOOGLE_SA_JSON: chave da conta de serviço (editora da planilha).
@@ -140,7 +140,7 @@ def main():
     from googleapiclient.discovery import build
     from playwright.sync_api import sync_playwright
 
-    achados, falhas = [], []
+    achados, falhas, lidas = [], [], set()
     with sync_playwright() as p:
         browser = p.chromium.launch()
         for u in CFG["unidades"]:
@@ -149,6 +149,7 @@ def main():
                     itens = ler_unidade(browser, u)
                     print(f"  {u}: {len(itens)} editais na página")
                     achados += itens
+                    lidas.add(u)
                     break
                 except Exception as e:
                     if tentativa:
@@ -171,13 +172,15 @@ def main():
         api.values().update(spreadsheetId=SHEET_ID, range=f"{ABA}!A1", valueInputOption="RAW",
                             body={"values": [H]}).execute()
     vals = api.values().get(spreadsheetId=SHEET_ID, range=f"{ABA}!A1:{col(len(H))}").execute().get("values", [])
-    base = len(vals) <= 1  # aba vazia: esta rodada é a linha de base e não avisa
     linhas = {}
     for n, r in enumerate(vals[1:], start=2):
         r = r + [""] * (len(H) - len(r))
         if r[0]:
             linhas[r[0]] = (n, r)
     ultima = len(vals)
+    # Unidade que ainda não tem nenhuma linha na aba: esta rodada é a linha de base dela e não avisa.
+    ja = {r[1] for _, r in linhas.values()}
+    base_un = {u for u in CFG["unidades"] if u not in ja}
 
     novas, mud, novas_img, vistas = [], [], [], set()
     for it in achados:
@@ -195,12 +198,14 @@ def main():
             continue
         c = classe(it["titulo"])
         rid = ""
-        if c == "imagem" and not base:
+        if c == "imagem" and it["unidade"] not in base_un:
             rid = "isgh-" + re.sub(r"[^a-z0-9]+", "-", sem_acento(it["unidade"] + " " + it["titulo"]))[:80].strip("-")
             novas_img.append(dict(it, rid=rid))
         novas.append([k, it["unidade"], it["pub"], it["titulo"], it["situacao"], c, agora, "", "", rid])
         print(f"  novo ({c}): {it['unidade']} | {it['pub']} | {it['titulo'][:90]}")
 
+    for u in sorted(base_un & lidas):  # marca a linha de base, inclusive de unidade sem edital
+        novas.append([f"_base|{u}", u, "", "(linha de base do radar)", "", "", agora, "", "", ""])
     if mud:
         api.values().batchUpdate(spreadsheetId=SHEET_ID, body={"valueInputOption": "RAW", "data": mud}).execute()
     if novas:  # linha explícita depois da última usada (o append pode inserir no meio)
@@ -233,7 +238,7 @@ def main():
         abrir_issue(novas_img)
 
     print(f"Radar ISGH: {len(achados)} editais lidos em {len(CFG['unidades']) - len(falhas)} unidade(s), "
-          f"{len(novas)} novos{' (linha de base, sem aviso)' if base else ''}, {len(mud) // 3} com situação nova, "
+          f"{len(novas)} novos (linha de base sem aviso: {', '.join(sorted(base_un)) or 'nenhuma'}), {len(mud) // 3} com situação nova, "
           f"{len(novas_img)} de imagem.")
     if falhas:
         sys.exit(1)

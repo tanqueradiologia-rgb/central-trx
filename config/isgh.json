@@ -1,5 +1,17 @@
 {
-  "_leia": "Radar ISGH (02/12/2026, pedido do Marcos). Unidades vigiadas na página Contratos e compras do ISGH, filtro Contratação de serviços. Cada item é o começo do nome da opção no filtro 'unidade' da página. O ISGH (sede) lista também os processos do HUC e do HRI, que não têm opção própria. Para ampliar, acrescente aqui: ISGH, HGWA, HRC, HRN, HRSC, HELV, HRVJ, CCC, UPA, APS, PRIMILAB.",
+  "_leia": "Radar ISGH (02/12/2026, pedido do Marcos). Unidades vigiadas na página Contratos e compras do ISGH, filtro Contratação de serviços. Cada item é o começo do nome da opção no filtro 'unidade' da página. O ISGH (sede) lista também os processos do HUC e do HRI, que não têm opção própria. Desde 02/12/2026 (escolha do Marcos) vigia todas as unidades do filtro: ISGH, HGWA, HRC, HRN, HRSC, HELV, HRVJ, CCC, UPA, APS, PRIMILAB.",
   "url": "https://www.isgh.org.br/contratos-e-compras",
-  "unidades": ["HRVJ"]
+  "unidades": [
+    "ISGH",
+    "HGWA",
+    "HRC",
+    "HRN",
+    "HRSC",
+    "HELV",
+    "HRVJ",
+    "CCC",
+    "UPA",
+    "APS",
+    "PRIMILAB"
+  ]
 }
