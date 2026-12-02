@@ -101,7 +101,7 @@ def ler_unidade(browser, unidade):
                 break
         if alvo is None:
             raise RuntimeError(f"unidade {unidade} não aparece no filtro da página")
-        alvo.click()
+        alvo.evaluate("e => e.click()")  # clique pelo DOM: o banner de cookies cobre a lista
         time.sleep(2)
         estavel(page)
         return [dict(c, unidade=unidade) for c in page.evaluate(LEIA_CARDS) if c["titulo"]]
