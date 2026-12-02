@@ -56,6 +56,7 @@ def sem_acento(t):
 
 def classe(titulo):
     txt = " " + sem_acento(titulo) + " "
+    txt = txt.replace("laudo tecnico", "parecer tecnico")  # laudo de ar, água e microbiologia não é imagem
     if any(k in txt for k in IMAGEM):
         return "imagem"
     if any(k in txt for k in PRODUTO):
