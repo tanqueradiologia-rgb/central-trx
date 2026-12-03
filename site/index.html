@@ -2085,6 +2085,8 @@ const lProd = (function(){
         + '<span class="tot">Livre para os sócios</span><span class="tot'+(C.livre<0?' d-bad':'')+'">'+money(C.livre)+'</span>'
         + '<span class="tot">Devido aos sócios</span><span class="tot">'+money(C.devido)+'</span>'
         + '</div>'
+        + (C.fixa_paga?'<p class="meta" style="margin:8px 0 0">A despesa fixa de '+esc(C.fixa_paga)+' já está paga e não sai deste saldo.</p>':'')
+        + (C.na_nota&&C.na_nota.length?'<p class="meta" style="margin:8px 0 0">Saem quando o dinheiro da nota entrar, e não deste saldo: '+C.na_nota.map(x=>esc(x.n)+' '+money(x.v)).join(' · ')+'.</p>':'')
         + (C.falta>0.005?'<p class="meta" style="margin:8px 0 0"><b class="d-bad">Faltam '+money(C.falta)+' para pagar os sócios por inteiro.</b> Cada sócio recebe agora '+n1(C.frac*100)+'% do que tem a receber, e o restante sai quando o dinheiro da nota entrar.</p>':'<p class="meta" style="margin:8px 0 0">O saldo cobre todos os gastos previstos e o valor cheio dos sócios.</p>')
         + '<p class="meta" style="margin:4px 0 0">Para atualizar, troque só o <b>saldo_conta</b> e a <b>saldo_conta_data</b> na aba Producao_Params. A produção paga é a do mês anterior à data do saldo, no dia '+esc(C.pagamento.slice(0,2))+' do mês seguinte, mesmo sem a nota do hospital.</p></div>';
     }

@@ -1003,13 +1003,17 @@ def producao_socios(path):
                   "liq_socios": round(sum(x["liq"] for x in saida if x["socio"]), 2)}
 
         if saldo_per == per:
+            # Marcos, 03/12/2026: imposto, juridico, desenvolvimento e gestao saem quando o dinheiro
+            # da nota entra, entao nao pesam no saldo do dia 15; aparecem so como informacao. A
+            # despesa fixa retida nao pesa se ja foi paga (chave "despesa_fixa_paga AAAA-MM" = sim).
             imp = rec_tot * imposto_pct / 100.0
             jur_dev = rec_tot * (1 - imposto_pct / 100.0) - liq_tot
             parc = sum(x["rep"] + x["adm"] for x in saida if not x["socio"])
-            saidas = [("Imposto, " + ("%g" % imposto_pct).replace(".", ",") + "% da receita", imp),
-                      ("Jurídico e desenvolvimento", jur_dev), ("Gestão dos contratos", gestao),
-                      ("Retenção do RT, fica na conta", rt_ret),
-                      ("Despesa fixa retida" + (" de " + fixa_de if fixa_de != per else ""), fixa_mes),
+            paga = _sim(par.get("despesa_fixa_paga " + fixa_de))
+            na_nota = [("Imposto, " + ("%g" % imposto_pct).replace(".", ",") + "% da receita", imp),
+                       ("Jurídico e desenvolvimento", jur_dev), ("Gestão dos contratos", gestao)]
+            saidas = [("Retenção do RT, fica na conta", rt_ret),
+                      ("Despesa fixa retida" + (" de " + fixa_de if fixa_de != per else ""), 0.0 if paga else fixa_mes),
                       ("Repasse dos laudadores de fora do quadro", parc)]
             obrig = sum(v for _, v in saidas)
             devido = sum(max(0.0, x["liq"]) for x in saida if x["socio"])
@@ -1020,6 +1024,8 @@ def producao_socios(path):
             acerto["caixa"] = {
                 "saldo": round(saldo_conta, 2), "data": saldo_data, "pagamento": pg,
                 "saidas": [{"n": n, "v": round(v, 2)} for n, v in saidas if abs(v) > 0.005],
+                "na_nota": [{"n": n, "v": round(v, 2)} for n, v in na_nota if abs(v) > 0.005],
+                "fixa_paga": (fixa_de if paga else None),
                 "obrig": round(obrig, 2), "livre": round(livre, 2), "devido": round(devido, 2),
                 "frac": round(frac, 4), "falta": round(max(0.0, devido - max(0.0, livre)), 2),
                 "socios": [{"n": x["n"], "devido": round(max(0.0, x["liq"]), 2),
