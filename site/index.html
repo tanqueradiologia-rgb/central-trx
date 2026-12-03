@@ -2932,21 +2932,46 @@ const lRel = (function(){
   function guardaPrefs(f){ const x=suf(); ls("trx-rel-preco"+x,String(f.preco)); ls("trx-rel-pacote"+x,String(f.pacote||"")); ls("trx-rel-prazo"+x,f.prazoPg); ls("trx-rel-medicao"+x,f.medicao);
     if(x){ ls("trx-rel-cliente"+x,f.cliente); ls("trx-rel-contrato"+x,f.contratoRot); } }
 
+  /* 03/12/2026 (regra do Marcos): a produção de cada médico é separada pelo MÊS DA ASSINATURA
+     ("Finalizados em"). O mês fecha no último dia, contando o que foi assinado nesse dia; o que foi
+     assinado a partir do dia 1 é do mês seguinte e é pago no dia 15 do mês depois dele. O arquivo
+     pode vir acumulado desde o início do contrato: cada mês presente nele é lançado no próprio
+     período, e o que for de antes de PROD_INICIO (o dia 30/10 do HRVJ) entra no primeiro mês. */
+  const PROD_INICIO = "2026-11";
+  function mesDe(fim){ const m=/^(\d{2})\/(\d{2})\/(\d{4})/.exec(String(fim||"").trim()); if(!m) return "";
+    const per = m[3]+"-"+m[2]; return per < PROD_INICIO ? PROD_INICIO : per; }
+  function ultimoDia(per){ const a=+per.slice(0,4), m=+per.slice(5,7); return String(new Date(a, m, 0).getDate()).padStart(2,"0")+"/"+per.slice(5,7)+"/"+per.slice(0,4); }
   async function mandarProducao(msg){
     const f = campos();
-    const per = (D.ultimo||hoje()).slice(6,10)+"-"+(D.ultimo||hoje()).slice(3,5);
     const sig = (SEL && SEL.sigla) || "HRVJ";
     if(!(f.preco > 0)){ msg("Preencha o valor por laudo antes de atualizar a produção."); return; }
-    if(!confirm("Gravar a produção de "+f.mod+" do "+sig+" em "+per+" com os "+D.total+" exames deste conjunto ("+D.primeiro+" a "+D.ultimo+")? O que já estava lançado para esse hospital, modalidade e mês será substituído.")) return;
-    const linhas = Object.keys(D.med).sort((a,b)=>D.med[b]-D.med[a]).map(n=>({
-      medico:n, exames:D.med[n], at:(D.medAt&&D.medAt[n])||0, receita:+(D.med[n]*f.preco).toFixed(2),
-      obs:"Lançado pela aba Relatórios em "+f.emissao+" ("+D.primeiro+" a "+D.ultimo+")"
-    }));
+    if(!LINHAS || !SEL){ msg("Carregue a planilha de apuração antes."); return; }
+    const cFim = colDe(LINHAS,"Finalizados em");
+    const porMes = {};
+    LINHAS.forEach(r=>{ const per = mesDe(r[cFim]); if(!per) return; (porMes[per] = porMes[per] || []).push(r); });
+    const meses = [];
+    Object.keys(porMes).sort().forEach(per=>{
+      try{ const d = analisar(porMes[per], SEL); if(d.total) meses.push({per:per, d:d}); }catch(e){}
+    });
+    if(!meses.length){ msg("O arquivo não tem exame de "+f.mod+" do "+sig+" com data de assinatura."); return; }
+    const hojeIso = (()=>{ const h=hoje(); return h.slice(6,10)+"-"+h.slice(3,5); })();
+    const linhaMes = x => { const fim = ultimoDia(x.per), aberto = x.per >= hojeIso;
+      const falta = !aberto && dIso(x.d.ultimo) < dIso(fim);
+      return x.per+": "+x.d.total+" exames ("+x.d.primeiro+" a "+x.d.ultimo+")"+(aberto?", mês em curso":"")+(falta?", ATENÇÃO: o arquivo para antes de "+fim:""); };
+    if(!confirm("Gravar a produção de "+f.mod+" do "+sig+" pelo mês da assinatura?\n\n"+meses.map(linhaMes).join("\n")+"\n\nO que já estava lançado para esse hospital, modalidade e mês será substituído. Confira se o arquivo começa no primeiro dia de cada mês listado.")) return;
     msg("Atualizando a produção…");
-    try{
-      const j = await posta({action:"producaoLancar", dados:{periodo:per, contrato:sig, modalidade:f.mod, linhas:linhas}});
-      msg("Produção de "+f.mod+" do "+sig+" em "+per+" atualizada: "+j.gravou+" linhas gravadas"+(j.tirou?", "+j.tirou+" substituídas":"")+". Aparece na aba Produção dos sócios na próxima rodada.");
-    }catch(e){ msg(String((e&&e.message)||e)); }
+    const feitos = [];
+    for(const x of meses){
+      const linhas = Object.keys(x.d.med).sort((a,b)=>x.d.med[b]-x.d.med[a]).map(n=>({
+        medico:n, exames:x.d.med[n], at:(x.d.medAt&&x.d.medAt[n])||0, receita:+(x.d.med[n]*f.preco).toFixed(2),
+        obs:"Lançado pela aba Relatórios em "+f.emissao+" (assinados de "+x.d.primeiro+" a "+x.d.ultimo+")"
+      }));
+      try{
+        const j = await posta({action:"producaoLancar", dados:{periodo:x.per, contrato:sig, modalidade:f.mod, linhas:linhas}});
+        feitos.push(x.per+" com "+x.d.total+" exames ("+j.gravou+" linhas"+(j.tirou?", "+j.tirou+" substituídas":"")+")");
+      }catch(e){ msg((feitos.length?"Gravado: "+feitos.join("; ")+". ":"")+"Falhou em "+x.per+": "+String((e&&e.message)||e)); return; }
+    }
+    msg("Produção de "+f.mod+" do "+sig+" atualizada pelo mês da assinatura: "+feitos.join("; ")+". Aparece na aba Produção dos sócios na próxima rodada.");
   }
 
   function render(){ if(!corpo.innerHTML.trim()) tela(); }
