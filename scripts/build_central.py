@@ -842,6 +842,24 @@ def producao_socios(path):
     cred_de = txt(par.get("credito_adm_inicio"))[:7]
     cred_saldo = cred_ini if cred_quem else 0.0
 
+    # Transferencia do dia 15 (Marcos, 03/12/2026): a Carla informa so o saldo da conta
+    # (chaves saldo_conta e saldo_conta_data na Producao_Params). A producao do mes anterior a
+    # data do saldo e paga no dia 15 do mes seguinte, mesmo sem a nota do hospital. Do saldo saem,
+    # nesta ordem, imposto, juridico, desenvolvimento, gestao, RT retido, despesa fixa retida e o
+    # repasse de quem nao e socio; o que sobra paga os socios (repasse, resultado e credito). Se
+    # nao der para todos, cada socio recebe a mesma fracao do que tem a receber e o resto sai
+    # quando a nota entrar. Sem as chaves, nada aparece.
+    saldo_conta = num(par.get("saldo_conta"))
+    saldo_data = data_iso(par.get("saldo_conta_data"))[:10]
+    saldo_per = ""
+    if saldo_conta is not None and re.match(r"^\d{4}-\d{2}-\d{2}$", saldo_data):
+        a_, m_ = int(saldo_data[:4]), int(saldo_data[5:7])
+        saldo_per = "%04d-%02d" % ((a_ - 1, 12) if m_ == 1 else (a_, m_ - 1))
+        inicio = txt(par.get("producao_inicio"))[:7]
+        if inicio and saldo_per < inicio:
+            saldo_per = ""
+    dia_pg = int(num(par.get("pagamento_medicos_dia")) or 15)
+
     periodos = []
     for per in sorted({k[0] for k in gente}):
         linhas = [g for k, g in gente.items() if k[0] == per]
@@ -984,6 +1002,29 @@ def producao_socios(path):
                   "rateio": "ue" if rateio == "ue" else "igual", "itens": desp,
                   "liq_socios": round(sum(x["liq"] for x in saida if x["socio"]), 2)}
 
+        if saldo_per == per:
+            imp = rec_tot * imposto_pct / 100.0
+            jur_dev = rec_tot * (1 - imposto_pct / 100.0) - liq_tot
+            parc = sum(x["rep"] + x["adm"] for x in saida if not x["socio"])
+            saidas = [("Imposto, " + ("%g" % imposto_pct).replace(".", ",") + "% da receita", imp),
+                      ("Jurídico e desenvolvimento", jur_dev), ("Gestão dos contratos", gestao),
+                      ("Retenção do RT, fica na conta", rt_ret),
+                      ("Despesa fixa retida" + (" de " + fixa_de if fixa_de != per else ""), fixa_mes),
+                      ("Repasse dos laudadores de fora do quadro", parc)]
+            obrig = sum(v for _, v in saidas)
+            devido = sum(max(0.0, x["liq"]) for x in saida if x["socio"])
+            livre = saldo_conta - obrig
+            frac = 1.0 if devido <= 0.005 else max(0.0, min(1.0, livre / devido))
+            a_, m_ = int(per[:4]), int(per[5:7])
+            pg = "%02d/%02d/%04d" % (dia_pg, 1 if m_ == 12 else m_ + 1, a_ + 1 if m_ == 12 else a_)
+            acerto["caixa"] = {
+                "saldo": round(saldo_conta, 2), "data": saldo_data, "pagamento": pg,
+                "saidas": [{"n": n, "v": round(v, 2)} for n, v in saidas if abs(v) > 0.005],
+                "obrig": round(obrig, 2), "livre": round(livre, 2), "devido": round(devido, 2),
+                "frac": round(frac, 4), "falta": round(max(0.0, devido - max(0.0, livre)), 2),
+                "socios": [{"n": x["n"], "devido": round(max(0.0, x["liq"]), 2),
+                            "transferir": round(max(0.0, x["liq"]) * frac, 2)} for x in saida if x["socio"]],
+            }
         periodos.append({
             "per": per,
             "medicos": saida,

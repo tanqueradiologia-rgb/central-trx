@@ -2068,6 +2068,26 @@ const lProd = (function(){
            + (A.nao_coberto>0.005?' <b class="d-bad">'+money(A.nao_coberto)+' do prejuízo não couberam nos sócios e ficam com a empresa.</b>':'')
          : (A.rateio==="ue"?'O lucro é dividido pela participação de cada um no esforço (UE).':'O lucro é dividido em partes iguais entre '+A.socios+' sócios, pela assembleia de 01/09/2026.'))
       +'</p>';
+    // Transferência do dia 15 (03/12/2026): a Carla informa só o saldo da conta na Producao_Params
+    // (saldo_conta e saldo_conta_data); o resto sai da régua e da produção lançada.
+    const C = A.caixa;
+    if(C){
+      const dbr = d => d ? d.slice(8,10)+"/"+d.slice(5,7)+"/"+d.slice(0,4) : "";
+      h += '<div class="pr-sec">Transferência em '+esc(C.pagamento)+', com o saldo de '+esc(dbr(C.data))+'</div>'
+        + '<div class="pr-fat">' + C.socios.map(s=>'<div class="c">'
+        + '<span class="q">'+esc(s.n)+'</span>'
+        + '<span class="v">'+money(s.transferir)+'</span>'
+        + '<span class="d">'+(s.transferir+0.005<s.devido?'de '+money(s.devido)+' a receber; o resto sai quando a nota entrar':'valor cheio')+'</span></div>').join("")
+        + '</div>'
+        + '<div class="band"><div class="pr-casc">'
+        + '<span>Saldo na conta em '+esc(dbr(C.data))+'</span><span>'+money(C.saldo)+'</span>'
+        + C.saidas.map(x=>'<span>'+esc(x.n)+'</span><span>'+sinal(-x.v)+'</span>').join("")
+        + '<span class="tot">Livre para os sócios</span><span class="tot'+(C.livre<0?' d-bad':'')+'">'+money(C.livre)+'</span>'
+        + '<span class="tot">Devido aos sócios</span><span class="tot">'+money(C.devido)+'</span>'
+        + '</div>'
+        + (C.falta>0.005?'<p class="meta" style="margin:8px 0 0"><b class="d-bad">Faltam '+money(C.falta)+' para pagar os sócios por inteiro.</b> Cada sócio recebe agora '+n1(C.frac*100)+'% do que tem a receber, e o restante sai quando o dinheiro da nota entrar.</p>':'<p class="meta" style="margin:8px 0 0">O saldo cobre todos os gastos previstos e o valor cheio dos sócios.</p>')
+        + '<p class="meta" style="margin:4px 0 0">Para atualizar, troque só o <b>saldo_conta</b> e a <b>saldo_conta_data</b> na aba Producao_Params. A produção paga é a do mês anterior à data do saldo, no dia '+esc(C.pagamento.slice(0,2))+' do mês seguinte, mesmo sem a nota do hospital.</p></div>';
+    }
     h += '<div class="band"><div class="pr-casc">'
       + '<span>Receita bruta dos laudos</span><span>'+money(A.rec)+'</span>'
       + '<span>Receita líquida, fator '+n1(((A.fator||R.fator_liq)||0)*100)+'% (imposto e percentuais da régua'+(A.teto_bateu?', com teto aplicado':'')+')</span><span>'+money(A.liq)+'</span>'
