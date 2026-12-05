@@ -89,6 +89,7 @@ A pasta `apps-script/` tem o app de edição. É um projeto Apps Script próprio
 | `entregaGuardar` com `contrato` e `modalidade` | a RM do HRVJ segue na Entregas_HRVJ; os outros hospitais e modalidades vão para a aba Entregas_Geral (criada na primeira gravação), com a linha automática "Produção <SIGLA> <MOD>" no Destaque_ISGH | v18 |
 | `producaoLancar` por modalidade | o repasse da TC, do RX e de outras modalidades vem de `repasse_padrao_<MOD>` e `repasse_<MOD>: Nome` da Producao_Params; sem a linha, nada é lançado | v18 |
 | `medicaoGravar` | colunas F (laudos de RM) e K (relatório enviado em) da aba Medicoes da planilha Faturamento e Cobranca HRVJ ISGH | v17 |
+| `avisarNotasPendentes` (acionador de tempo, a cada 10 minutos) | manda o e-mail das notas com marcação gravadas direto na aba Historico (coluna J com e-mails ou apelidos) e grava a hora na coluna K "Avisado"; as notas salvas pelo app já nascem avisadas | v22 |
 
 As três últimas só aceitam os apelidos listados em `producao_lancadores` da Producao_Params (área financeira). Depois de mudar o `Codigo.gs`, é preciso implantar uma versão nova na mesma URL (Implantar → Gerenciar implantações → editar → Nova versão).
 
