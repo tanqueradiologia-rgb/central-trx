@@ -1,5 +1,10 @@
 /**
- * Central TRX · Edição — v21 (01/12/2026): a medição na planilha de cobrança recebe todas as
+ * Central TRX · Edição — v22 (05/12/2026): aviso por e-mail das notas gravadas direto na aba
+ *   Historico (por exemplo, pelo Claude a pedido do Marcos). A coluna K "Avisado" guarda quando
+ *   o e-mail saiu; as notas salvas pelo app já nascem avisadas. A função avisarNotasPendentes
+ *   roda por acionador de tempo (a cada 10 minutos) e manda o e-mail de toda nota com marcação
+ *   e K vazia, a partir de AVISO_DESDE. Pedido da Carla, 05/12/2026.
+ *   v21 (01/12/2026): a medição na planilha de cobrança recebe todas as
  *   modalidades do hospital de uma vez (RM em F, TC em G, RX em H, coronária em U da mesma linha),
  *   porque a nota fiscal é uma só, no valor total. Cada contrato tem a sua aba: HRVJ em Medicoes,
  *   HRI em Medicoes_HRI (aberta em 01/12/2026), os próximos em Medicoes_<sigla>.
@@ -209,7 +214,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 21 };
+    else if (p.action === 'versao') out = { versao: 22 };
     else if (p.action === 'entregaGuardar') out = entregaGuardar(p.cred, p.e);
     else if (p.action === 'medicaoGravar') out = medicaoGravar(p.cred, p.m);
     else throw new Error('Ação desconhecida.');
@@ -439,9 +444,10 @@ function salvar(pedido) {
       }
     }
     if (passagem) hist.push([agora, autor, linha, nome, pedido.frente + ':passagem', 'Responsavel', '', passagem.quem,
-      'A linha passou para ' + passagem.quem + (passagem.fase ? ' (Fase ' + passagem.fase + ')' : '') + '.', passagem.para.join(', ')]);
+      'A linha passou para ' + passagem.quem + (passagem.fase ? ' (Fase ' + passagem.fase + ')' : '') + '.', passagem.para.join(', '), 'app ' + agora]);
     if (nota) {
-      hist.push([agora, autor, linha, nome, pedido.frente + ':nota', '', '', '', nota, menc.join(', ')]);
+      // v22: a coluna K registra que o aviso já saiu por aqui, para avisarNotasPendentes não repetir
+      hist.push([agora, autor, linha, nome, pedido.frente + ':nota', '', '', '', nota, menc.join(', '), menc.length ? 'app ' + agora : '']);
       mudou = true;
     }
     if (!mudou && !passagem) return { ok: true, nada: true };
@@ -450,7 +456,9 @@ function salvar(pedido) {
       sh.getRange(linha, idx[cfg.carimbo] + 1).setValue(Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'));
 
     const hs = planilha_().getSheetByName(ABA_HIST);
-    hs.getRange(hs.getLastRow() + 1, 1, hist.length, 10).setValues(hist);
+    hist.forEach(function (h) { while (h.length < 11) h.push(''); });
+    if (!String(hs.getRange(1, 11).getValue() || '').trim()) hs.getRange(1, 11).setValue('Avisado');
+    hs.getRange(hs.getLastRow() + 1, 1, hist.length, 11).setValues(hist);
     SpreadsheetApp.flush();
 
     if (nota && menc.length) avisar_(menc, autor, nome, nota, linha, cfg, pedido.frente);
@@ -492,6 +500,51 @@ function avisar_(emails, autor, nome, nota, linha, cfg, frente, passagem) {
       });
     } catch (err) { console.warn('Aviso não enviado para ' + e + ': ' + err); }
   });
+}
+
+/* ---------------- aviso das notas gravadas fora do app (v22, 05/12/2026) ---------------- */
+
+// Notas mais antigas que isto nunca são avisadas por aqui: antes da v22 o app não marcava a
+// coluna K, e as notas dele já tinham mandado o e-mail na hora.
+const AVISO_DESDE = new Date(2026, 11, 5, 16, 50);   // 05/12/2026 16:50, Brasília
+
+/** Rodar por acionador de tempo (a cada 10 minutos). Manda o e-mail de cada nota com
+ *  marcação (coluna J) que ainda não foi avisada (coluna K vazia) e grava a hora em K.
+ *  J aceita e-mails ou apelidos da aba Equipe, separados por vírgula. */
+function avisarNotasPendentes() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;
+  try {
+    const sh = planilha_().getSheetByName(ABA_HIST);
+    if (!sh || sh.getLastRow() < 2) return;
+    if (!String(sh.getRange(1, 11).getValue() || '').trim()) sh.getRange(1, 11).setValue('Avisado');
+    const ini = Math.max(2, sh.getLastRow() - 499);
+    const n = sh.getLastRow() - ini + 1;
+    const vals = sh.getRange(ini, 1, n, 11).getValues();
+    const eq = equipe_();
+    const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm');
+    vals.forEach(function (r, i) {
+      const tipo = String(r[4] || '');
+      const menc = String(r[9] || '').trim();
+      if (!/:nota$/.test(tipo) || !menc || String(r[10] || '').trim()) return;
+      const quando = r[0] instanceof Date ? r[0] : parseBr_(r[0]);
+      if (!quando || quando < AVISO_DESDE) return;
+      const frente = tipo.split(':')[0];
+      const cfg = FRENTES[frente];
+      if (!cfg) return;
+      const autor = String(r[1] || '').trim();
+      let para = [];
+      menc.split(',').map(function (x) { return x.trim(); }).filter(String).forEach(function (m) {
+        (m.indexOf('@') > 0 ? [m] : emailsDe_(m, eq)).forEach(function (e) {
+          if (para.indexOf(e) < 0 && e.toLowerCase() !== autor.toLowerCase()) para.push(e);
+        });
+      });
+      if (para.length) avisar_(para, autor, String(r[3] || ''), String(r[8] || ''), Number(r[2]) || 0, cfg, frente);
+      sh.getRange(ini + i, 11).setValue(para.length ? 'auto ' + agora : 'sem destinatário ' + agora);
+    });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /* ---------------- mural da equipe (v13, 15/11/2026) ---------------- */
