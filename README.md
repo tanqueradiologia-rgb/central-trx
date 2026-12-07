@@ -90,6 +90,7 @@ A pasta `apps-script/` tem o app de edição. É um projeto Apps Script próprio
 | `producaoLancar` por modalidade | o repasse da TC, do RX e de outras modalidades vem de `repasse_padrao_<MOD>` e `repasse_<MOD>: Nome` da Producao_Params; sem a linha, nada é lançado | v18 |
 | `medicaoGravar` | colunas F (laudos de RM) e K (relatório enviado em) da aba Medicoes da planilha Faturamento e Cobranca HRVJ ISGH | v17 |
 | `avisarNotasPendentes` (acionador de tempo, a cada 10 minutos) | manda o e-mail das notas com marcação gravadas direto na aba Historico (coluna J com e-mails ou apelidos) e grava a hora na coluna K "Avisado"; as notas salvas pelo app já nascem avisadas | v22 |
+| `demonstrativoNotas`, `demonstrativoMedico` e `notaLaudosGravar` | lê e grava as abas Notas_Laudos, Notas_Fiscais e Medicos_PJ da planilha de cobrança; o repasse vem da Producao_Params | v23 |
 
 As três últimas só aceitam os apelidos listados em `producao_lancadores` da Producao_Params (área financeira). Depois de mudar o `Codigo.gs`, é preciso implantar uma versão nova na mesma URL (Implantar → Gerenciar implantações → editar → Nova versão).
 
@@ -100,6 +101,12 @@ A Carla solta na aba **Relatórios** a planilha de apuração que o sistema do h
 - **Produção:** o botão Atualizar a produção manda médico, exames e receita ao app de Edição. O repasse (`repasse_padrao` e linhas `repasse: Nome`) e a marca de sócio (`socio_nomes`) são aplicados pelo app a partir da Producao_Params. **Nenhum valor de repasse nem nome de médico mora no código.** O arquivo tem de ser o acumulado: cada envio substitui o mês inteiro, e a tela avisa quando o arquivo é menor que a última entrega.
 - **Cobrança:** o botão Registrar a medição grava F e K na planilha de cobrança, que é o que a tarefa "TRX — Cobrança HRVJ/ISGH" lê.
 - **Por hospital (20/11/2026):** a planilha de apuração traz as colunas Instituição e Modalidade. A tela lista os conjuntos hospital + modalidade do arquivo e monta um relatório por vez, cada um com cliente, banco de entregas e produção próprios. Os hospitais conhecidos ficam em `CONTRATOS` no `index.html` (HRVJ, HRI, HUC); instituição desconhecida entra com a sigla do arquivo. A RM do HRVJ continua como antes e aceita o app v17; qualquer outro conjunto só grava com o app v18. A planilha de cobrança só existe para a RM do HRVJ. Angiotomografia de coronárias tem preço próprio: a tela avisa quando o conjunto traz esse exame, porque o fechamento aplica um valor único por laudo.
+
+## Demonstrativo por médico na nota (07/12/2026)
+Pedido do Marcos: o ISGH quer saber a participação dos médicos, em especial dos não sócios, em cada nota fiscal. Na aba **Relatórios**, o bloco **Demonstrativo por médico na nota** lista as notas com laudos guardados; a Carla escolhe a nota e o médico (ou o resumo dos parceiros, ou de todos) e a Central monta o PDF no padrão TRX: laudos, valor faturado, participação, PJ e CNPJ e, como item principal, o **repasse** ao médico. Impostos ficam com a contabilidade e não entram.
+- A lista de laudos de cada nota mora na aba `Notas_Laudos` da planilha de cobrança. Com a planilha da nota carregada, o botão **Guardar os laudos desta nota** grava os laudos do hospital finalizados entre as duas datas, com o valor por laudo de cada modalidade. A NF 191 (HRVJ A-1, 333 RM de 30/10 a 14/11/2026) foi gravada pelo Claude em 07/12/2026.
+- A PJ de cada médico mora na aba `Medicos_PJ`; o número, a data e o tomador da nota, na aba `Notas_Fiscais`. Nome e repasse continuam fora do código.
+- Precisa do app de Edição v23.
 
 ## Kit (aba nova, 17/11/2026)
 Modelos da marca para a equipe: ofício, comunicado, ata, proposta e e-mail, imagem de grupo do WhatsApp e bloco de marca. A fonte do padrão é o artefato Kit de Modelos Corporativos TRX e o design system TRX; os tokens estão copiados no `index.html`, então mudança na marca precisa ser trazida para cá (a tarefa semanal "Design system TRX" confere).

@@ -1,5 +1,10 @@
 /**
- * Central TRX · Edição — v22 (05/12/2026): aviso por e-mail das notas gravadas direto na aba
+ * Central TRX · Edição — v23 (07/12/2026): demonstrativo por médico na nota fiscal. A aba Relatórios
+ *   lista as notas com laudos guardados (aba Notas_Laudos da planilha de cobrança), a Carla escolhe a
+ *   nota e o médico e recebe laudos, valor faturado, PJ e CNPJ (aba Medicos_PJ) e o repasse pela
+ *   régua da Producao_Params (o item principal; impostos ficam com a contabilidade). A aba
+ *   Relatórios também guarda os laudos de uma nota nova (notaLaudosGravar). Pedido do Marcos.
+ *   v22 (05/12/2026): aviso por e-mail das notas gravadas direto na aba
  *   Historico (por exemplo, pelo Claude a pedido do Marcos). A coluna K "Avisado" guarda quando
  *   o e-mail saiu; as notas salvas pelo app já nascem avisadas. A função avisarNotasPendentes
  *   roda por acionador de tempo (a cada 10 minutos) e manda o e-mail de toda nota com marcação
@@ -214,7 +219,10 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 22 };
+    else if (p.action === 'versao') out = { versao: 23 };
+    else if (p.action === 'demonstrativoNotas') out = demonstrativoNotas(p.cred);
+    else if (p.action === 'demonstrativoMedico') out = demonstrativoMedico(p.cred, p.q);
+    else if (p.action === 'notaLaudosGravar') out = notaLaudosGravar(p.cred, p.n);
     else if (p.action === 'entregaGuardar') out = entregaGuardar(p.cred, p.e);
     else if (p.action === 'medicaoGravar') out = medicaoGravar(p.cred, p.m);
     else throw new Error('Ação desconhecida.');
@@ -1047,5 +1055,205 @@ function medicaoGravar(cred, m) {
     // compatibilidade com a tela antiga, que le j.laudos como RM
     const rm = resultado.RM || resultado[mods[0]];
     return { numero: numero, contrato: contrato, aba: nomeAba, laudos: rm.laudos, antes: rm.antes, acumulado: rm.acumulado, anteriores: rm.anteriores, modalidades: resultado };
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------------- demonstrativo por medico na nota fiscal (v23, 07/12/2026) ----------------
+ * Pedido do Marcos (07/12/2026): o ISGH quer saber a participacao de cada medico, em especial dos
+ * nao socios, em cada nota fiscal. A Carla escolhe a nota e o medico na aba Relatorios e a Central
+ * monta o demonstrativo em A4.
+ * Tres abas da planilha de cobranca (FATUR_ID) guardam os dados; nenhum nome nem valor mora aqui:
+ *   Notas_Laudos  uma linha por laudo faturado: Contrato | Medicao | NF | Acesso | Finalizado_em |
+ *                 Exame | Modalidade | Medico | CRM | UF | Abdome_total | Valor_unitario
+ *   Notas_Fiscais uma linha por nota: Contrato | Medicao | NF | Emissao | Competencia | Chave | Tomador |
+ *                 CNPJ_tomador | Bruto | IRRF | CSRF | ISS | ISS_retido | Liquido | Servico | Obs
+ *   Medicos_PJ    Medico | CRM | UF | Socio | PJ | CNPJ | Obs
+ * A participacao e proporcional ao valor dos laudos do medico na nota. Os impostos e as retencoes
+ * saem na mesma proporcao. O repasse vem da Producao_Params (mesma regua do producaoLancar) e so
+ * vai para a pagina; ela decide mostrar ou nao (versao interna). */
+
+const ABA_NL = 'Notas_Laudos', ABA_NF = 'Notas_Fiscais', ABA_PJ = 'Medicos_PJ';
+const NL_COLS = ['Contrato', 'Medicao', 'NF', 'Acesso', 'Finalizado_em', 'Exame', 'Modalidade', 'Medico', 'CRM', 'UF', 'Abdome_total', 'Valor_unitario'];
+
+function numBr_(v) {
+  let s = String(v == null ? '' : v).replace(/R\$|\s/g, '');
+  if (!s) return 0;
+  if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+  const n = parseFloat(s);
+  return isNaN(n) ? 0 : n;
+}
+/** Le uma aba como lista de objetos pelo cabecalho (valores como aparecem na tela). */
+function objetos_(ss, nome) {
+  const sh = ss.getSheetByName(nome);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
+  const h = v[0].map(function (x) { return String(x).trim(); });
+  return v.slice(1).filter(function (r) { return r.some(String); }).map(function (r) {
+    const o = {}; h.forEach(function (k, i) { if (k) o[k] = String(r[i]).trim(); }); return o;
+  });
+}
+function chaveNota_(c, m) { return String(c || '').trim().toUpperCase() + '|' + String(m || '').trim().toUpperCase(); }
+function ordData_(t) { const m = /^(\d{2})\/(\d{2})\/(\d{4})(.*)$/.exec(String(t || '').trim()); return m ? m[3] + m[2] + m[1] + m[4] : String(t || ''); }
+function mod_(m) { m = String(m || 'RM').trim().toUpperCase(); return m === 'MR' ? 'RM' : (m === 'CT' ? 'TC' : m); }
+
+/** Lista as notas com laudos guardados e os medicos de cada uma. */
+function demonstrativoNotas(cred) {
+  lancador_(cred);
+  const regua = reguaProd_();
+  const ss = SpreadsheetApp.openById(FATUR_ID);
+  const pj = pjMapa_(ss);
+  const fiscais = {};
+  objetos_(ss, ABA_NF).forEach(function (n) { fiscais[chaveNota_(n.Contrato, n.Medicao)] = n; });
+  const notas = {};
+  objetos_(ss, ABA_NL).forEach(function (l) {
+    const k = chaveNota_(l.Contrato, l.Medicao);
+    if (!notas[k]) notas[k] = { contrato: l.Contrato.toUpperCase(), medicao: l.Medicao.toUpperCase(), nf: l.NF, laudos: 0, medicos: {} };
+    const n = notas[k]; n.laudos++;
+    if (l.NF && !n.nf) n.nf = l.NF;
+    n.medicos[l.Medico] = (n.medicos[l.Medico] || 0) + 1;
+  });
+  return { notas: Object.keys(notas).map(function (k) {
+    const n = notas[k], f = fiscais[k] || {};
+    return { contrato: n.contrato, medicao: n.medicao, nf: n.nf || f.NF || '', emissao: f.Emissao || '', bruto: numBr_(f.Bruto), laudos: n.laudos,
+      medicos: Object.keys(n.medicos).map(function (m) { return { nome: m, laudos: n.medicos[m], socio: socioDe_(m, pj, regua) }; })
+        .sort(function (a, b) { return b.laudos - a.laudos; }) };
+  }).sort(function (a, b) { return a.contrato === b.contrato ? (a.medicao < b.medicao ? 1 : -1) : (a.contrato < b.contrato ? -1 : 1); }) };
+}
+
+function pjMapa_(ss) {
+  const m = {};
+  objetos_(ss, ABA_PJ).forEach(function (p) { if (p.Medico) m[semAcento_(p.Medico)] = p; });
+  return m;
+}
+function socioDe_(nome, pj, regua) {
+  const p = pj[semAcento_(nome)];
+  if (p && p.Socio) return !ehNao_(p.Socio);
+  return ehSocio_(nome, regua);
+}
+
+/** Demonstrativo de um medico numa nota. q = {contrato, medicao, medico}; medico "*parceiros" traz
+ *  o resumo de todos os nao socios e "*todos" o resumo de todos os medicos da nota. */
+function demonstrativoMedico(cred, q) {
+  lancador_(cred);
+  q = q || {};
+  const k = chaveNota_(q.contrato, q.medicao), quem = String(q.medico || '').trim();
+  if (!quem) throw new Error('Escolha o medico.');
+  const regua = reguaProd_();
+  const ss = SpreadsheetApp.openById(FATUR_ID);
+  const pj = pjMapa_(ss);
+  const linhas = objetos_(ss, ABA_NL).filter(function (l) { return chaveNota_(l.Contrato, l.Medicao) === k; });
+  if (!linhas.length) throw new Error('Nao ha laudos guardados para a medicao ' + q.medicao + ' do ' + q.contrato + ' (aba ' + ABA_NL + ').');
+  const fiscal = objetos_(ss, ABA_NF).filter(function (n) { return chaveNota_(n.Contrato, n.Medicao) === k; })[0] || null;
+
+  // valor de cada laudo e total da nota
+  let totalValor = 0, ini = '', fim = '';
+  linhas.forEach(function (l) {
+    l._v = numBr_(l.Valor_unitario); totalValor += l._v;
+    const o = ordData_(l.Finalizado_em);
+    if (!ini || o < ordData_(ini)) ini = l.Finalizado_em;
+    if (!fim || o > ordData_(fim)) fim = l.Finalizado_em;
+  });
+  const bruto = fiscal && numBr_(fiscal.Bruto) ? numBr_(fiscal.Bruto) : totalValor;
+  const imp = fiscal ? { irrf: numBr_(fiscal.IRRF), csrf: numBr_(fiscal.CSRF), iss: numBr_(fiscal.ISS), issRetido: !ehNao_(fiscal.ISS_retido) && !!String(fiscal.ISS_retido || '').trim(), liquido: numBr_(fiscal.Liquido) } : null;
+  const r2 = function (x) { return Math.round(x * 100) / 100; };
+
+  function resumoDe(nome, ls) {
+    const porMod = {};
+    let valor = 0;
+    ls.forEach(function (l) {
+      const md = mod_(l.Modalidade);
+      if (!porMod[md]) porMod[md] = { mod: md, laudos: 0, valor: 0, at: 0 };
+      porMod[md].laudos++; porMod[md].valor += l._v; valor += l._v;
+      if (!ehNao_(l.Abdome_total) && String(l.Abdome_total).trim()) porMod[md].at++;
+    });
+    let repasse = 0, repasseOk = true;
+    Object.keys(porMod).forEach(function (md) {
+      const m = porMod[md];
+      try {
+        const base = repasseDe_(nome, regua, md), par = parAbdomeTotal_(nome, regua, md);
+        const at = par === null ? 0 : m.at;
+        m.repasse = r2((m.laudos - at) * base + at * (par || 0) / 2);
+        m.repasseUnit = base; m.par = par;
+        repasse += m.repasse;
+      } catch (e) { repasseOk = false; m.repasse = null; }
+    });
+    const share = totalValor ? valor / totalValor : 0;
+    const p = pj[semAcento_(nome)] || {};
+    const prim = ls[0] || {};
+    return { nome: nome, crm: p.CRM || prim.CRM || '', uf: p.UF || prim.UF || '', pj: p.PJ || '', cnpj: p.CNPJ || '',
+      socio: socioDe_(nome, pj, regua), laudos: ls.length, valor: r2(valor), pct: share,
+      bruto: r2(bruto * share),
+      irrf: imp ? r2(imp.irrf * share) : null, csrf: imp ? r2(imp.csrf * share) : null,
+      iss: imp ? r2(imp.iss * share) : null, liquido: imp ? r2(imp.liquido * share) : null,
+      modalidades: Object.keys(porMod).map(function (x) { const m = porMod[x]; m.valor = r2(m.valor); return m; }),
+      repasse: repasseOk ? r2(repasse) : null };
+  }
+
+  const grupos = {};
+  linhas.forEach(function (l) { (grupos[l.Medico] = grupos[l.Medico] || []).push(l); });
+  const nota = { contrato: linhas[0].Contrato.toUpperCase(), medicao: linhas[0].Medicao.toUpperCase(), nf: (fiscal && fiscal.NF) || linhas[0].NF || '',
+    emissao: fiscal ? fiscal.Emissao : '', competencia: fiscal ? fiscal.Competencia : '', chave: fiscal ? fiscal.Chave : '',
+    tomador: fiscal ? fiscal.Tomador : '', cnpjTomador: fiscal ? fiscal.CNPJ_tomador : '', servico: fiscal ? fiscal.Servico : '',
+    bruto: r2(bruto), irrf: imp ? imp.irrf : null, csrf: imp ? imp.csrf : null, iss: imp ? imp.iss : null,
+    issRetido: imp ? imp.issRetido : null, liquido: imp ? imp.liquido : null,
+    laudos: linhas.length, valorLaudos: r2(totalValor), inicio: ini, fim: fim, temFiscal: !!fiscal };
+
+  if (quem.charAt(0) === '*') {
+    const parceiros = quem === '*parceiros';
+    const lista = Object.keys(grupos).map(function (n) { return resumoDe(n, grupos[n]); })
+      .filter(function (r) { return parceiros ? !r.socio : true; })
+      .sort(function (a, b) { return b.laudos - a.laudos; });
+    return { nota: nota, resumo: lista, filtro: parceiros ? 'parceiros' : 'todos' };
+  }
+  const meus = grupos[quem] || [];
+  if (!meus.length) throw new Error(quem + ' nao tem laudo nesta nota.');
+  const r = resumoDe(quem, meus);
+  r.laudosLista = meus.slice().sort(function (a, b) { return ordData_(a.Finalizado_em) < ordData_(b.Finalizado_em) ? -1 : 1; })
+    .map(function (l) { return { acesso: l.Acesso, fim: l.Finalizado_em, exame: l.Exame, mod: mod_(l.Modalidade), at: !ehNao_(l.Abdome_total) && !!String(l.Abdome_total).trim(), valor: l._v }; });
+  return { nota: nota, medico: r };
+}
+
+/** Guarda os laudos de uma nota (substitui os da mesma medicao do mesmo contrato).
+ *  n = {contrato, medicao, nf, linhas: [{acesso, fim, exame, mod, medico, crm, uf, at, valor}]} */
+function notaLaudosGravar(cred, n) {
+  const eu = lancador_(cred);
+  n = n || {};
+  const contrato = String(n.contrato || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  const medicao = String(n.medicao || '').trim().toUpperCase();
+  const nf = String(n.nf || '').replace(/[^0-9A-Za-z\-\/]/g, '').slice(0, 20);
+  const ls = Array.isArray(n.linhas) ? n.linhas : [];
+  if (!contrato) throw new Error('Diga o hospital.');
+  if (!/^[A-Z]-\d{1,2}$/.test(medicao)) throw new Error('Medicao invalida (use A-1, A-2, H-1...).');
+  if (!ls.length) throw new Error('Nenhum laudo para guardar.');
+  if (ls.length > 5000) throw new Error('Laudos demais para uma nota.');
+  const novas = ls.map(function (l) {
+    const v = Number(l.valor);
+    if (!(v > 0)) throw new Error('Laudo sem valor unitario (acesso ' + (l.acesso || '?') + ').');
+    return [contrato, medicao, nf, String(l.acesso || '').slice(0, 30), String(l.fim || '').slice(0, 25), String(l.exame || '').slice(0, 120),
+      mod_(l.mod), String(l.medico || '').slice(0, 80), String(l.crm || '').slice(0, 15), String(l.uf || '').slice(0, 2).toUpperCase(), l.at ? 'sim' : '', v];
+  });
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('A planilha esta ocupada. Tente de novo em alguns segundos.');
+  try {
+    const ss = SpreadsheetApp.openById(FATUR_ID);
+    let sh = ss.getSheetByName(ABA_NL);
+    if (!sh) { sh = ss.insertSheet(ABA_NL); sh.getRange(1, 1, 1, NL_COLS.length).setValues([NL_COLS]); sh.setFrozenRows(1); }
+    const ult = sh.getLastRow();
+    let tirou = 0;
+    if (ult > 1) {
+      const vals = sh.getRange(2, 1, ult - 1, 2).getDisplayValues();
+      // apaga de baixo para cima, em blocos continuos
+      let i = vals.length - 1;
+      while (i >= 0) {
+        if (chaveNota_(vals[i][0], vals[i][1]) === chaveNota_(contrato, medicao)) {
+          let j = i; while (j - 1 >= 0 && chaveNota_(vals[j - 1][0], vals[j - 1][1]) === chaveNota_(contrato, medicao)) j--;
+          sh.deleteRows(j + 2, i - j + 1); tirou += i - j + 1; i = j - 1;
+        } else i--;
+      }
+    }
+    const inicio = Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(inicio, 1, novas.length, NL_COLS.length).setNumberFormat('@').setValues(novas.map(function (r) { return r.map(String); }));
+    const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm');
+    return { gravou: novas.length, tirou: tirou, contrato: contrato, medicao: medicao, quando: agora, autor: eu.nome || eu.email };
   } finally { lock.releaseLock(); }
 }
