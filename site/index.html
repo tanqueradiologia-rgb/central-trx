@@ -708,6 +708,7 @@ tr.row[aria-expanded="true"] td{background:var(--accent-soft)}
       <span class="meta">Suba a planilha que o sistema exporta e a Central monta o relatório pronto para enviar ao cliente. O arquivo é lido aqui no seu navegador e não sai dele. O mesmo arquivo atualiza a aba Produção.</span>
     </div>
     <div id="rel-corpo"></div>
+    <div id="rel-demo"></div>
   </section>
 
   <section class="pane" id="pane-kit" hidden>
@@ -2541,11 +2542,11 @@ const lRel = (function(){
   const sec = t => '<div style="display:flex;align-items:center;gap:10px;margin-bottom:7px"><span style="width:9px;height:9px;background:'+CIANO2+';display:block;flex-shrink:0"></span>'
     + '<h2 style="margin:0;font-family:'+CS+';font-size:12px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:'+NAVY+';white-space:nowrap">'+esc(t)+'</h2>'
     + '<span style="height:1px;background:'+LINHA+';flex-grow:1"></span></div>';
-  const faixa = sub => '<div style="background:'+NAVY+';background-image:'+GRAD+';border-bottom:4px solid '+CIANO+';padding:22px 48px;display:flex;justify-content:space-between;align-items:center;gap:28px">'
+  const faixa = (sub, titulo) => '<div style="background:'+NAVY+';background-image:'+GRAD+';border-bottom:4px solid '+CIANO+';padding:22px 48px;display:flex;justify-content:space-between;align-items:center;gap:28px">'
     + '<img src="marca/trx-simplificado-negativo.svg" alt="TRX Diagnóstico Digital" style="width:158px;height:auto;display:block">'
     + '<div style="text-align:right;flex:1;min-width:0">'+kick("Telerradiologia · "+sub,CIANO,"10px","0.18em")
     + '<h1 style="margin:6px 0 0;font-family:'+CS+';font-size:25px;font-weight:700;line-height:1.1;letter-spacing:0.01em;text-transform:uppercase;color:#fff">'
-    + (sub==="Fechamento de medição" ? "Relatório de faturamento" : "Relatório de exames laudados") + '</h1></div></div>';
+    + (titulo || (sub==="Fechamento de medição" ? "Relatório de faturamento" : "Relatório de exames laudados")) + '</h1></div></div>';
   const tiras = pares => '<div style="background:'+TINTA+';border-bottom:1px solid #cfe7ef;padding:12px 48px;display:grid;grid-template-columns:repeat('+pares.length+',minmax(0,1fr));gap:16px">'
     + pares.map(p=>'<div>'+kick(p[0],AZUL)+'<div style="margin-top:3px;font-size:12px;font-weight:600;line-height:1.35">'+esc(p[1])+'</div></div>').join("")+'</div>';
   const cartoes = cs => '<div style="display:grid;grid-template-columns:repeat('+cs.length+',minmax(0,1fr));gap:10px">'
@@ -2841,6 +2842,12 @@ const lRel = (function(){
       + '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end"><label>Medição<br><select id="rl-mednum">'+medNums(sig).map(n=>'<option'+(n===(ls("trx-rel-mednum"+(leg?"":"-"+sig))||medNums(sig)[sig==="HRVJ"?1:0])?' selected':'')+'>'+n+'</option>').join("")+'</select></label>'
       + '<div class="meta" style="max-width:420px">Laudos acumulados que vão para a linha da medição, por modalidade (total do arquivo): <b>'+esc(gruposDoHospital().map(g=>MOD_ROT(g.mod)+" "+g.n).join(" · "))+'</b></div>'
       + '<button type="button" id="rl-medgravar">Registrar a medição do '+esc(sig)+' na planilha de cobrança</button><span class="meta" id="rl-medmsg"></span></div>'
+      + '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">'
+      + '<label>NF<br><input id="rl-nlnf" style="width:90px" placeholder="192"></label>'
+      + '<label>Laudos finalizados de<br><input id="rl-nlde" style="width:120px" placeholder="DD/MM/AAAA"></label>'
+      + '<label>até (inclusive)<br><input id="rl-nlate" style="width:120px" placeholder="DD/MM/AAAA"></label>'
+      + '<button type="button" id="rl-nlgravar">Guardar os laudos desta nota para o demonstrativo</button><span class="meta" id="rl-nlmsg"></span></div>'
+      + '<p class="meta" style="margin:6px 0 0">Depois que a nota sair, guarde aqui a lista de laudos dela (todas as modalidades do '+esc(sig)+', pela data de finalização, um exame finalizado duas vezes conta uma vez). Ela alimenta o <b>Demonstrativo por médico na nota</b>, logo abaixo. Guardar de novo a mesma medição substitui a lista. Os números da nota (bruto, retenções, líquido) vão à mão na aba Notas_Fiscais da planilha de cobrança.</p>'
       + '<p class="meta" style="margin:8px 0 0">Use depois de enviar o fechamento ao hospital: grava os laudos de cada modalidade e a data do relatório na linha da medição (aba '+esc(sig==="HRVJ"?"Medicoes":"Medicoes_"+sig)+'), e a cobrança passa a acompanhar a nota e o pagamento. O desconto do que já está nas medições anteriores é feito sozinho na gravação, e a planilha recebe só os laudos do período.</p>'
       + '</div>'
       + '<div class="pr-sec">Entregas já emitidas</div>'
@@ -2938,6 +2945,22 @@ const lRel = (function(){
       try{ await registra(em, D.total, f.pacote);
         tela(); const g2=$("#rl-guardado"); if(g2) g2.textContent = "Guardado na planilha: a entrega de "+em+" com "+D.total+" laudos de "+D.modalidade+" do "+D.sigla+". A próxima compara com ela, em qualquer computador.";
       }catch(e){ g.textContent = String((e&&e.message)||e); } });
+    if($("#rl-nlgravar")) $("#rl-nlgravar").addEventListener("click", async ()=>{ const m=$("#rl-nlmsg"), bt=$("#rl-nlgravar"); if(bt.disabled) return;
+      const sig = (SEL && SEL.sigla) || "HRVJ", med = ($("#rl-mednum")||{}).value || "";
+      const de = $("#rl-nlde").value.trim(), ate = $("#rl-nlate").value.trim(), nf = $("#rl-nlnf").value.trim();
+      if(!dIso(de) || !dIso(ate)){ m.textContent = "As datas precisam estar no formato DD/MM/AAAA."; return; }
+      if(dIso(de) > dIso(ate)){ m.textContent = "A data inicial passa da final."; return; }
+      try{
+        const ls_ = laudosDaNota(sig, de, ate);
+        if(!ls_.length){ m.textContent = "Nenhum laudo do "+sig+" finalizado entre "+de+" e "+ate+" neste arquivo."; return; }
+        const porMod = {}; ls_.forEach(l=>{ porMod[l.mod]=(porMod[l.mod]||0)+1; });
+        bt.disabled = true; m.textContent = "Guardando "+ls_.length+" laudos…";
+        const j = await posta({action:"notaLaudosGravar", n:{contrato:sig, medicao:med, nf:nf, linhas:ls_}}, 23);
+        m.textContent = "Guardados "+j.gravou+" laudos da medição "+j.medicao+" do "+j.contrato+" ("+Object.keys(porMod).map(k=>MOD_ROT(k)+" "+porMod[k]).join(", ")+(j.tirou?"; substituíram "+j.tirou:"")+").";
+        demoNotas = null; demoTela();
+      }catch(e){ m.textContent = String((e&&e.message)||e); }
+      finally{ bt.disabled = false; }
+    });
     if($("#rl-medgravar")) $("#rl-medgravar").addEventListener("click", async ()=>{ const m=$("#rl-medmsg");
       const numero=$("#rl-mednum").value, em=$("#rl-emissao").value||hoje();
       const sig=(SEL&&SEL.sigla)||"HRVJ", leg=!SEL||SEL.chave===LEGADO;
@@ -2996,7 +3019,149 @@ const lRel = (function(){
     msg("Produção de "+f.mod+" do "+sig+" atualizada pelo mês da assinatura: "+feitos.join("; ")+". Aparece na aba Produção dos sócios na próxima rodada.");
   }
 
-  function render(){ if(!corpo.innerHTML.trim()) tela(); }
+  /* ---------- DEMONSTRATIVO POR MÉDICO NA NOTA (07/12/2026, pedido do Marcos) ----------
+     O ISGH quer saber a participação de cada médico, em especial dos não sócios, em cada nota fiscal.
+     A lista de laudos de cada nota mora na aba Notas_Laudos da planilha de cobrança, os números da
+     nota na aba Notas_Fiscais e a PJ de cada médico na aba Medicos_PJ. O app de Edição v23 lê as três
+     e aplica o repasse pela Producao_Params. Nenhum nome nem valor de repasse mora neste código.
+     O item principal é o repasse ao médico (decisão do Marcos, 07/12/2026). Os impostos ficam com o
+     escritório de contabilidade e não entram no documento. */
+  function laudosDaNota(sig, de, ate){
+    const col = n => colDe(LINHAS,n);
+    const cFim=col("Finalizados em"), cInst=col("Instituição"), cMod=col("Modalidade"), cDesc=col("Descrição do exame"), cResp=col("Responsável");
+    const cAc = Object.keys(LINHAS[0]||{}).find(x=>sem(x).indexOf("acesso")>=0) || "Número de acesso";
+    const cCrm = Object.keys(LINHAS[0]||{}).find(x=>sem(x)==="crm do medico") || "", cUf = Object.keys(LINHAS[0]||{}).find(x=>sem(x)==="estado do crm") || "";
+    const a = dIso(de), b = dIso(ate), precos = {};
+    const preco = md => { if(precos[md]===undefined){ const g = GRUPOS.find(x=>x.sigla===sig && x.mod===md);
+      const kp = "trx-rel-preco"+(g && g.chave!==LEGADO ? "-"+g.chave : "");
+      precos[md] = parseFloat(String(ls(kp)||PRECO_MOD[md]||"0").replace(",","."))||0; } return precos[md]; };
+    const out = [];
+    LINHAS.forEach(r=>{
+      const fim = String(r[cFim]||"").trim(); if(!fim) return;
+      if(contratoDe(r[cInst]).sigla!==sig) return;
+      const k = dIso(fim.slice(0,10)); if(!k || k<a || k>b) return;
+      const md = modDe(r[cMod], r[cDesc]), v = preco(md);
+      if(!(v>0)) throw new Error("Falta o valor por laudo de "+MOD_ROT(md)+". Escolha o conjunto "+sig+" · "+MOD_ROT(md)+" lá em cima e preencha o valor.");
+      out.push({acesso:String(r[cAc]||"").trim(), fim:fim, exame:String(r[cDesc]||"").trim(), mod:md, medico:String(r[cResp]||"").trim(),
+        crm:cCrm?String(r[cCrm]||"").trim():"", uf:cUf?String(r[cUf]||"").trim():"", at:grupo(r[cDesc])==="Abdome total", valor:v});
+    });
+    return out;
+  }
+
+  let demoNotas = null;
+  const box = () => $("#rel-demo");
+  const pct = x => (Number(x||0)*100).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})+"%";
+  const dataSo = t => String(t||"").slice(0,10);
+  function demoTela(){
+    const el = box(); if(!el) return;
+    const ns = demoNotas;
+    const opNota = ns ? ns.map((n,i)=>'<option value="'+i+'">'+esc((n.nf?"NF "+n.nf+" · ":"")+n.contrato+" "+n.medicao+" · "+n.laudos+" laudos")+'</option>').join("") : "";
+    el.innerHTML = '<div class="pr-sec">Demonstrativo por médico na nota</div><div class="band">'
+      + '<p class="meta" style="margin:0 0 8px">Mostra a participação de um médico numa nota fiscal já emitida: os laudos dele, o valor faturado desses laudos e o <b>repasse</b> que a TRX paga a ele, com a PJ que o contrata. O repasse sai da régua da Producao_Params. Os impostos ficam com o escritório de contabilidade e não entram aqui.</p>'
+      + (ns ? (ns.length
+          ? '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">'
+            + '<label>Nota<br><select id="dm-nota">'+opNota+'</select></label>'
+            + '<label>Médico<br><select id="dm-med"></select></label>'
+            + '<button type="button" id="dm-gerar">Gerar o demonstrativo (PDF)</button><span class="meta" id="dm-msg"></span></div>'
+          : '<p class="meta" style="margin:0">Nenhuma nota tem laudos guardados ainda. Suba a planilha da nota e use <b>Guardar os laudos desta nota</b>.</p>')
+        : '<div style="display:flex;gap:10px;align-items:center"><button type="button" id="dm-abrir">Abrir as notas</button><span class="meta" id="dm-msg">Pede o apelido e o PIN do app de Edição.</span></div>')
+      + '</div>';
+    if($("#dm-abrir")) $("#dm-abrir").addEventListener("click", async ()=>{ const m=$("#dm-msg"); m.textContent="Buscando as notas…";
+      try{ const j = await posta({action:"demonstrativoNotas"}, 23); demoNotas = j.notas||[]; demoTela(); }
+      catch(e){ m.textContent = String((e&&e.message)||e); } });
+    if(!$("#dm-nota")) return;
+    const medOps = () => { const n = demoNotas[+$("#dm-nota").value]||{medicos:[]};
+      $("#dm-med").innerHTML = '<option value="*parceiros">Resumo: todos os médicos parceiros (não sócios)</option><option value="*todos">Resumo: todos os médicos da nota</option>'
+        + n.medicos.map(x=>'<option value="'+esc(x.nome)+'">'+esc(x.nome)+' · '+x.laudos+' laudos'+(x.socio?' (sócio)':' (parceiro)')+'</option>').join(""); };
+    medOps(); $("#dm-nota").addEventListener("change", medOps);
+    $("#dm-gerar").addEventListener("click", async ()=>{ const m=$("#dm-msg"), bt=$("#dm-gerar"); if(bt.disabled) return;
+      const n = demoNotas[+$("#dm-nota").value], quem = $("#dm-med").value;
+      bt.disabled = true; m.textContent = "Montando…";
+      try{ const j = await posta({action:"demonstrativoMedico", q:{contrato:n.contrato, medicao:n.medicao, medico:quem}}, 23);
+        m.textContent = ""; imprimir(j.resumo ? docDemoResumo(j) : docDemoMedico(j)); }
+      catch(e){ m.textContent = String((e&&e.message)||e); }
+      finally{ bt.disabled = false; }
+    });
+  }
+
+  const DEMO_TITULO = "Participação na nota fiscal";
+  function tirasNota(N){
+    return tiras([["Tomador", N.tomador || N.contrato],["Nota fiscal", (N.nf?"NFS-e "+N.nf:"—")+(N.emissao?" de "+N.emissao:"")],["Medição", N.contrato+" · "+N.medicao],["Laudos finalizados", dataSo(N.inicio)+" a "+dataSo(N.fim)]]);
+  }
+  function parDemo(k,v){ return '<div style="display:flex;gap:8px;margin-bottom:3px"><div style="font-family:'+CS+';font-size:9px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:'+TXT2+';width:110px;flex-shrink:0;padding-top:2px">'+esc(k)+'</div><div style="font-size:11px;line-height:1.4">'+esc(v)+'</div></div>'; }
+  function thD(t,dir,w){ return '<th scope="col" style="text-align:'+(dir||"left")+';padding:6px 10px;'+(w?"width:"+w+";":"")+'font-family:'+CS+';font-size:9px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:#fff">'+esc(t)+'</th>'; }
+  function tdD(t,dir,forte,i){ return '<td style="padding:4px 10px;border-bottom:1px solid '+LINHA+';text-align:'+(dir||"left")+';'+(forte?"font-weight:700;color:"+NAVY+";":"")+'font-variant-numeric:tabular-nums">'+t+'</td>'; }
+  const cab = cols => '<thead><tr style="background:'+NAVY+';background-image:'+GRADH+'">'+cols+'</tr></thead>';
+  function docDemoMedico(j){
+    const N = j.nota, M = j.medico;
+    const vinc = M.socio ? "Sócio da TRX Diagnóstico Digital" : "Médico parceiro, contratado por meio de pessoa jurídica";
+    const lista = M.laudosLista || [];
+    const POR = 38, pags = [];
+    for(let i=0;i<lista.length;i+=POR) pags.push(lista.slice(i,i+POR));
+    const semRegua = M.repasse===null;
+    const tabRep = semRegua ? '<p style="margin:0;font-size:11px">A régua de repasse não tem a linha de uma das modalidades deste médico. Fale com o Marcos antes de usar este documento.</p>'
+      : '<table style="width:100%;border-collapse:collapse;font-size:11px">'+cab(thD("Modalidade")+thD("Laudos","right","60px")+thD("Valor faturado","right","110px")+thD("Repasse por laudo","right","120px")+thD("Abdome total","right","120px")+thD("Repasse","right","100px"))+'<tbody>'
+        + M.modalidades.map((m,i)=>'<tr style="'+(i%2?"background:"+TINTA:"")+'">'+tdD(esc(MOD_NOME[m.mod]||m.mod))+tdD(String(m.laudos),"right")+tdD(money(m.valor),"right")+tdD(money(m.repasseUnit),"right")+tdD(m.at&&m.par!==null?m.at+" × "+money(m.par/2):"—","right")+tdD(money(m.repasse),"right",true)+'</tr>').join("")
+        + '<tr style="background:'+NAVY+'"><td style="padding:5px 10px;font-weight:700;color:#fff">Total</td>'
+        + [String(M.laudos), money(M.valor), "", "", money(M.repasse)].map(v=>'<td style="padding:5px 10px;text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+v+'</td>').join("")+'</tr></tbody></table>';
+    const temAT = M.modalidades.some(m=>m.at && m.par!==null);
+    const p1 = pagina(faixa("Demonstrativo por médico", DEMO_TITULO) + tirasNota(N)
+      + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:11px">'
+      + '<div style="display:grid;grid-template-columns:1.3fr 1fr;gap:22px"><div>'+sec("Médico")
+      + parDemo("Nome",M.nome)+parDemo("CRM",(M.crm||"—")+(M.uf?"/"+M.uf:""))+parDemo("Vínculo",vinc)
+      + (M.socio ? "" : parDemo("Pessoa jurídica",M.pj||"não informada")+parDemo("CNPJ",M.cnpj||"não informado"))+'</div>'
+      + '<div>'+sec("Nota fiscal")+parDemo("Prestador","TRX DIGNOSTICO DIGITAL LTDA")+parDemo("CNPJ","39.686.707/0001-39")+parDemo("Tomador",N.tomador||"—")+parDemo("Valor da nota",money(N.bruto))+'</div></div>'
+      + '<div style="background:'+NAVY+';background-image:'+GRAD+';border-radius:6px;padding:13px 22px;display:flex;align-items:center;gap:22px"><div style="flex-shrink:0">'
+      + kick("Repasse ao médico nesta nota",CIANO,"9px","0.14em")
+      + '<div style="margin-top:2px;font-size:36px;font-weight:700;line-height:1;color:#fff;font-variant-numeric:tabular-nums">'+(semRegua?"—":money(M.repasse))+'</div></div>'
+      + '<div style="margin-left:auto;display:flex;gap:20px;text-align:right">'
+      + ['Laudos|'+M.laudos+' de '+N.laudos,'Valor faturado|'+money(M.valor),'Participação|'+pct(M.pct)].map(x=>{const q=x.split("|");return '<div style="border-left:1px solid '+CIANO+';padding-left:16px;white-space:nowrap">'+kick(q[0],"#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:18px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+esc(q[1])+'</div></div>';}).join("")
+      + '</div></div>'
+      + '<div>'+sec("Composição do repasse")+tabRep+'</div>'
+      + '<div>'+sec("Critério")+'<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
+      + '<li>Entram os laudos assinados pelo médico que compõem a nota, cada um pelo valor unitário faturado ao hospital. A relação completa, com o número de acesso, segue nas páginas seguintes.</li>'
+      + '<li>O repasse é o valor que a TRX paga ao médico por laudo, conforme o contrato de prestação de serviços com a pessoa jurídica dele.'+(temAT?' O abdome total é faturado em dois pedidos e o repasse é pago pelo par: cada pedido vale metade.':'')+'</li>'
+      + '<li>Participação é a razão entre o valor faturado dos laudos do médico e o valor total da nota. Impostos e retenções da nota são apurados pela contabilidade da TRX.</li>'
+      + '<li>Laudos assinados com certificado digital ICP-Brasil no sistema de laudos da unidade. Dados de paciente não constam deste documento.</li></ul></div>'
+      + assina(hoje()) + '</div>' + rodape("Demonstrativo por médico · "+(N.nf?"NFS-e "+N.nf:N.medicao)));
+    const pl = pags.map((ls_,k)=>pagina(faixa("Demonstrativo por médico", "Relação dos laudos") + tiras([["Médico",M.nome],["Nota fiscal",(N.nf?"NFS-e "+N.nf:"—")+" · "+N.contrato+" "+N.medicao],["Página",(k+2)+" de "+(pags.length+1)]])
+      + '<div style="flex-grow:1;padding:12px 48px 0">'
+      + '<table style="width:100%;border-collapse:collapse;font-size:10px">'+cab(thD("#","right","34px")+thD("Acesso","left","80px")+thD("Finalizado em","left","120px")+thD("Exame")+thD("Mod.","left","48px")+thD("Valor","right","80px"))+'<tbody>'
+      + ls_.map((l,i)=>'<tr style="'+(i%2?"background:"+TINTA:"")+'">'+tdD(String(k*POR+i+1),"right")+tdD(esc(l.acesso))+tdD(esc(String(l.fim).slice(0,16)))+tdD(esc(l.exame))+tdD(esc(MOD_ROT(l.mod)))+tdD(money(l.valor),"right")+'</tr>').join("")
+      + (k===pags.length-1 ? '<tr style="background:'+NAVY+'"><td colspan="5" style="padding:5px 10px;font-weight:700;color:#fff">Total · '+M.laudos+' laudos</td><td style="padding:5px 10px;text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+money(M.valor)+'</td></tr>' : '')
+      + '</tbody></table></div>' + rodape("Demonstrativo por médico · "+(N.nf?"NFS-e "+N.nf:N.medicao))));
+    return p1 + pl.join("");
+  }
+  function docDemoResumo(j){
+    const N = j.nota, R = j.resumo, parc = j.filtro==="parceiros";
+    const soma = k => R.reduce((a,r)=>a+(Number(r[k])||0),0);
+    const tot = {laudos:soma("laudos"), valor:soma("valor"), rep:soma("repasse"), pct:soma("pct")};
+    const linhas = R.map((r,i)=>'<tr style="'+(i%2?"background:"+TINTA:"")+'">'
+      + tdD(esc(r.nome)+'<div style="font-size:9px;color:'+TXT2+'">CRM '+esc((r.crm||"—")+(r.uf?"/"+r.uf:""))+(r.socio?" · sócio":(r.pj?" · "+esc(r.pj)+(r.cnpj?" · "+esc(r.cnpj):""):""))+'</div>')
+      + tdD(String(r.laudos),"right") + tdD(pct(r.pct),"right") + tdD(money(r.valor),"right")
+      + tdD(r.repasse===null?"—":money(r.repasse),"right",true) + '</tr>').join("");
+    const totRow = '<tr style="background:'+NAVY+'"><td style="padding:5px 10px;font-weight:700;color:#fff">Total'+(parc?" dos parceiros":"")+'</td>'
+      + [String(tot.laudos), pct(tot.pct), money(tot.valor), money(tot.rep)].map(v=>'<td style="padding:5px 10px;text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+v+'</td>').join("")+'</tr>';
+    return pagina(faixa("Demonstrativo por médico", parc ? "Repasse aos médicos parceiros" : "Repasse aos médicos") + tirasNota(N)
+      + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:11px">'
+      + '<div style="background:'+NAVY+';background-image:'+GRAD+';border-radius:6px;padding:13px 22px;display:flex;align-items:center;gap:22px"><div style="flex-shrink:0">'
+      + kick(parc?"Repasse aos parceiros nesta nota":"Repasse aos médicos nesta nota",CIANO,"9px","0.14em")
+      + '<div style="margin-top:2px;font-size:36px;font-weight:700;line-height:1;color:#fff;font-variant-numeric:tabular-nums">'+money(tot.rep)+'</div></div>'
+      + '<div style="margin-left:auto;display:flex;gap:18px;text-align:right">'
+      + ['Médicos|'+R.length,'Laudos|'+tot.laudos+' de '+N.laudos,'Valor faturado|'+money(tot.valor)].map(x=>{const q=x.split("|");return '<div style="border-left:1px solid '+CIANO+';padding-left:14px;white-space:nowrap">'+kick(q[0],"#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:17px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+esc(q[1])+'</div></div>';}).join("")
+      + '</div></div>'
+      + '<div>'+sec(parc?"Repasse por médico parceiro":"Repasse por médico")
+      + '<table style="width:100%;border-collapse:collapse;font-size:10.5px">'+cab(thD("Médico")+thD("Laudos","right","60px")+thD("Part.","right","66px")+thD("Valor faturado","right","110px")+thD("Repasse","right","100px"))
+      + '<tbody>'+linhas+totRow+'</tbody></table></div>'
+      + '<div>'+sec("Critério")+'<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
+      + '<li>Valor faturado é a soma dos laudos de cada médico nesta nota pelo valor unitário cobrado do hospital. Participação é a razão entre esse valor e o valor total da nota.</li>'
+      + '<li>Repasse é o valor que a TRX paga a cada médico pelos mesmos laudos, conforme o contrato de prestação de serviços com a pessoa jurídica dele. Impostos e retenções da nota são apurados pela contabilidade da TRX.</li>'
+      + (parc ? '<li>Médicos parceiros são os radiologistas que não fazem parte do quadro societário da TRX, contratados por meio de pessoa jurídica.</li>' : '')
+      + '<li>O demonstrativo individual de cada médico traz a relação dos laudos com o número de acesso. Dados de paciente não constam deste documento.</li></ul></div>'
+      + assina(hoje()) + '</div>' + rodape("Demonstrativo por médico · "+(N.nf?"NFS-e "+N.nf:N.medicao)));
+  }
+
+  function render(){ if(!corpo.innerHTML.trim()) tela(); if(!box().innerHTML.trim()) demoTela(); }
   return {render};
 })();
 
