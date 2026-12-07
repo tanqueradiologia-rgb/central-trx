@@ -3073,13 +3073,15 @@ const lRel = (function(){
       catch(e){ m.textContent = String((e&&e.message)||e); } });
     if(!$("#dm-nota")) return;
     const medOps = () => { const n = demoNotas[+$("#dm-nota").value]||{medicos:[]};
-      $("#dm-med").innerHTML = '<option value="*parceiros">Resumo: todos os médicos parceiros (não sócios)</option><option value="*todos">Resumo: todos os médicos da nota</option>'
+      $("#dm-med").innerHTML = '<option value="*parceiros">Resumo: todos os médicos parceiros (não sócios)</option><option value="*socios">Resumo: todos os sócios</option><option value="*todos">Resumo: todos os médicos da nota</option>'
         + n.medicos.map(x=>'<option value="'+esc(x.nome)+'">'+esc(x.nome)+' · '+x.laudos+' laudos'+(x.socio?' (sócio)':' (parceiro)')+'</option>').join(""); };
     medOps(); $("#dm-nota").addEventListener("change", medOps);
     $("#dm-gerar").addEventListener("click", async ()=>{ const m=$("#dm-msg"), bt=$("#dm-gerar"); if(bt.disabled) return;
       const n = demoNotas[+$("#dm-nota").value], quem = $("#dm-med").value;
       bt.disabled = true; m.textContent = "Montando…";
-      try{ const j = await posta({action:"demonstrativoMedico", q:{contrato:n.contrato, medicao:n.medicao, medico:quem}}, 23);
+      try{ const j = await posta({action:"demonstrativoMedico", q:{contrato:n.contrato, medicao:n.medicao, medico:quem==="*socios"?"*todos":quem}}, 23);
+        // Resumo dos sócios (07/12/2026): o app devolve todos e a página fica só com os sócios.
+        if(quem==="*socios" && j.resumo){ j.resumo = j.resumo.filter(r=>r.socio); j.filtro = "socios"; }
         const interno = !!($("#dm-int")&&$("#dm-int").checked);
         m.textContent = ""; imprimir(j.resumo ? docDemoResumo(j, interno) : docDemoMedico(j, interno)); }
       catch(e){ m.textContent = String((e&&e.message)||e); }
@@ -3144,31 +3146,33 @@ const lRel = (function(){
     return p1 + pl.join("");
   }
   function docDemoResumo(j, interno){
-    const N = j.nota, R = j.resumo, parc = j.filtro==="parceiros";
+    const N = j.nota, R = j.resumo, parc = j.filtro==="parceiros", soc = j.filtro==="socios";
+    const GRUPO = parc ? "dos parceiros" : soc ? "dos sócios" : "dos médicos";
     const soma = k => R.reduce((a,r)=>a+(Number(r[k])||0),0);
     const tot = {laudos:soma("laudos"), valor:soma("valor"), rep:soma("repasse"), pct:soma("pct")};
     const linhas = R.map((r,i)=>'<tr style="'+(i%2?"background:"+TINTA:"")+'">'
       + tdD(esc(r.nome)+'<div style="font-size:9px;color:'+TXT2+'">CRM '+esc((r.crm||"—")+(r.uf?"/"+r.uf:""))+(r.socio?" · sócio":(r.pj?" · "+esc(r.pj)+(r.cnpj?" · "+esc(r.cnpj):""):""))+'</div>')
       + tdD(String(r.laudos),"right") + tdD(pct(r.pct),"right") + tdD(money(r.valor),"right")
       + (interno ? tdD(r.repasse===null?"—":money(r.repasse),"right",true) : '') + '</tr>').join("");
-    const totRow = '<tr style="background:'+NAVY+'"><td style="padding:5px 10px;font-weight:700;color:#fff">Total'+(parc?" dos parceiros":"")+'</td>'
+    const totRow = '<tr style="background:'+NAVY+'"><td style="padding:5px 10px;font-weight:700;color:#fff">Total'+(parc||soc?" "+GRUPO:"")+'</td>'
       + [String(tot.laudos), pct(tot.pct), money(tot.valor)].concat(interno?[money(tot.rep)]:[]).map(v=>'<td style="padding:5px 10px;text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+v+'</td>').join("")+'</tr>';
-    return pagina(faixa("Demonstrativo por médico", parc ? "Participação dos médicos parceiros" : "Participação dos médicos") + tirasNota(N)
+    return pagina(faixa("Demonstrativo por médico", parc ? "Participação dos médicos parceiros" : soc ? "Participação dos sócios" : "Participação dos médicos") + tirasNota(N)
       + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:11px">'
       + '<div style="background:'+NAVY+';background-image:'+GRAD+';border-radius:6px;padding:13px 22px;display:flex;align-items:center;gap:22px"><div style="flex-shrink:0">'
-      + kick(parc?"Valor faturado dos parceiros nesta nota":"Valor faturado dos médicos nesta nota",CIANO,"9px","0.14em")
+      + kick("Valor faturado "+GRUPO+" nesta nota",CIANO,"9px","0.14em")
       + '<div style="margin-top:2px;font-size:36px;font-weight:700;line-height:1;color:#fff;font-variant-numeric:tabular-nums">'+money(tot.valor)+'</div></div>'
       + '<div style="margin-left:auto;display:flex;gap:18px;text-align:right">'
-      + ['Médicos|'+R.length,'Laudos|'+tot.laudos+' de '+N.laudos,'Participação|'+pct(tot.pct)].concat(interno?['Repasse|'+money(tot.rep)]:[]).map(x=>{const q=x.split("|");return '<div style="border-left:1px solid '+CIANO+';padding-left:14px;white-space:nowrap">'+kick(q[0],"#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:17px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+esc(q[1])+'</div></div>';}).join("")
+      + [(soc?'Sócios|':'Médicos|')+R.length,'Laudos|'+tot.laudos+' de '+N.laudos,'Participação|'+pct(tot.pct)].concat(interno?['Repasse|'+money(tot.rep)]:[]).map(x=>{const q=x.split("|");return '<div style="border-left:1px solid '+CIANO+';padding-left:14px;white-space:nowrap">'+kick(q[0],"#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:17px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+esc(q[1])+'</div></div>';}).join("")
       + '</div></div>'
-      + '<div>'+sec(parc?"Valor faturado por médico parceiro":"Valor faturado por médico")
+      + '<div>'+sec(parc?"Valor faturado por médico parceiro":soc?"Valor faturado por sócio":"Valor faturado por médico")
       + '<table style="width:100%;border-collapse:collapse;font-size:10.5px">'+cab(thD("Médico")+thD("Laudos","right","60px")+thD("Part.","right","66px")+thD("Valor faturado","right","110px")+(interno?thD("Repasse","right","100px"):""))
       + '<tbody>'+linhas+totRow+'</tbody></table></div>'
       + '<div>'+sec("Critério")+'<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
       + '<li>Valor faturado é a soma dos laudos de cada médico nesta nota pelo valor unitário cobrado do hospital. Participação é a razão entre esse valor e o valor total da nota.</li>'
-      + (interno ? '<li>Repasse é o valor que a TRX paga a cada médico pelos mesmos laudos, conforme o contrato de prestação de serviços com a pessoa jurídica dele.</li>' : '')
+      + (interno ? (soc ? '<li>Repasse é o valor por laudo de cada sócio pela régua da Producao_Params. O resultado do mês, dividido pela UE, é apurado à parte no fechamento.</li>' : '<li>Repasse é o valor que a TRX paga a cada médico pelos mesmos laudos, conforme o contrato de prestação de serviços com a pessoa jurídica dele.</li>') : '')
       + '<li>Impostos e retenções da nota são apurados pela contabilidade da TRX.</li>'
       + (parc ? '<li>Médicos parceiros são os radiologistas que não fazem parte do quadro societário da TRX, contratados por meio de pessoa jurídica.</li>' : '')
+      + (soc ? '<li>Sócios são os médicos radiologistas do quadro societário da TRX, conforme o contrato social vigente.</li>' : '')
       + '<li>O demonstrativo individual de cada médico traz a relação dos laudos com o número de acesso. Dados de paciente não constam deste documento.</li></ul></div>'
       + (interno ? MARCA_INT : '')
       + assina(hoje()) + '</div>' + rodape("Demonstrativo por médico · "+(N.nf?"NFS-e "+N.nf:N.medicao)));
