@@ -1,0 +1,29 @@
+name: Auditar radar PNCP
+
+# Roda quando um PR mexe no filtro do radar, ou à mão. Compara o filtro do ramo com o da main
+# contra o PNCP ao vivo e imprime o que entra e o que sai. Não usa segredo nem grava na planilha.
+on:
+  pull_request:
+    paths:
+      - "scripts/radar_pncp.py"
+      - "scripts/auditar_radar.py"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  auditar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Comparar filtro novo com o da main
+        run: |
+          git show origin/main:scripts/radar_pncp.py > /tmp/radar_antigo.py
+          python scripts/auditar_radar.py /tmp/radar_antigo.py

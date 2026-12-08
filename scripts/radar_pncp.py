@@ -23,20 +23,37 @@ TERMOS = ["telerradiologia", "telelaudo", "telediagnostico", "teleradiologia", "
           "laudo a distancia", "emissao de laudos", "laudo de raio-x", "interpretacao de exames",
           "telemedicina laudo", "diagnostico por imagem", "exames de imagem", "radiologia",
           "servicos de radiologia", "tomografia computadorizada", "ressonancia magnetica", "mamografia",
-          "densitometria", "pacs", "raio-x"]
+          "densitometria", "pacs", "raio-x",
+          # Revisão de 08/12/2026: grafias que o órgão usa e que os 20 termos não cobriam (a busca exige
+          # todas as palavras, então "tomografia computadorizada" não acha quem escreve só "tomografia").
+          "tomografia", "ressonancia", "radiografia", "teleimagem", "telessaude imagem", "laudos de imagem"]
 # Filtro na mesma linha do radar do Mac: descarta ruído, mantém o "talvez".
+# "densitometr" virou "densitometria" (o exame): "densitômetro" é o aparelho e trouxe equipamento de
+# microfilme da Biblioteca Nacional como pregão (08/12/2026).
 IMAGEM = ["raio-x", "raio x", "raios x", "radiolog", "radiograf", "tomograf", "ressonanc", "mamograf",
-          "densitometr", "diagnostico por imagem", "exames de imagem", "imagens radiolog"]
+          "densitometria", "diagnostico por imagem", "exames de imagem", "imagens radiolog"]
+# Revisão de 08/12/2026: o edital tem de falar de saúde em algum lugar (órgão, título ou objeto).
+# Sem nenhuma destas, é outro mundo que usa as mesmas palavras (densidade óptica, radiografia
+# industrial, raio-x de bagagem) e a linha não entra.
+SAUDE = ["saude", "hospital", "hospitalar", "medic", "paciente", "exame", "laudo", "diagnost", "clinic",
+         " sus ", "ambulator", "urgencia", "emergencia", " upa ", "consorcio intermunicipal", "fundo municipal",
+         "telerradiolog", "teleradiolog", "telemedicina", "mamograf", "densitometria", "isgh"]
 # Pedido de laudo remoto de imagem: entra mesmo com palavra da lista de descarte (ex.: ECG junto).
 FORTE = ["telerradiolog", "laudos de exames radiolog", "laudos radiolog", "laudos de raio", "laudo de raio",
          "laudos de tomograf", "laudos de imagens", "telelaudo", "telediagnost", "laudo a distancia",
          "laudos a distancia", "laudos de rx", "laudo de rx", "laudagem de rx"]
 REMOTO = ["telemedicina", "a distancia", "remot", "telelaudo", "pacs"]
-FORA = ["equipament", "mamografo", "aparelho de raio", "aquisicao", "compra de", "insumo", "filme radiograf",
-        "filme radiolog", "konica", "manutencao", "calibracao", "dosimetr", "contraste", "gadolin",
+# Revisão de 08/12/2026: "equipament", "contraste" e "obra" saíram. As duas primeiras descartavam
+# credenciamento de exame com equipamento próprio ou com contraste, que o radar deve manter como
+# encaixe baixa ("presencial") para o Marcos decidir; a compra de equipamento ou de contraste continua
+# fora por "aquisicao", "fornecimento de", "locacao de", "manutencao" e pelo nome do aparelho.
+# "obra" casava dentro de "cobrança" e "manobra"; agora só a palavra inteira.
+FORA = [" obra ", " obras ", "fornecimento de equipament", "aquisicao de equipament", "densitometro", "tomografo",
+        "ressonador", "negatoscop", "coerencia optica", " rmn ", "mamografo", "aparelho de raio", "aquisicao", "compra de", "insumo", "filme radiograf",
+        "filme radiolog", "konica", "manutencao", "calibracao", "dosimetr", "gadolin",
         "marcacao pre-cirurgica", "protecao radiologica", "odontolog", "veterinar", "eletrocardiograma",
         "ecg", "holter", "eletroencefalo", "analises clinicas", "esteriliza", "medicina do trabalho",
-        "hospedagem", "hotel", "obra", "reforma", "engenharia", "pavimenta", "uniforme", "combustivel",
+        "hospedagem", "hotel", "reforma", "engenharia", "pavimenta", "uniforme", "combustivel",
         "colchao", "medicamento", "veicular", "vistoria", "unidade movel", "itinerante",
         # m61 (15/10/2026): compra de material, locação e serviço que não é laudo
         "avental", "plumbif", "detector digital", "locacao de", "comodato", "espectrometro", "estadiometro",
@@ -55,11 +72,15 @@ LAUDO = ["laudo", "telerradiolog", "teleradiolog", "telediagnost", "a distancia"
          "pacs", "telemedicina"]
 # Nunca é da TRX, mesmo que o texto esbarre em palavra de imagem (m148, 30/11/2026: telefonia fixa
 # da Marinha entrou como PREGAO com encaixe alta).
-NUNCA = ["telefonia", "telefonic", " stfc ", "fixo-fixo", "fixo-movel", "comutado"]
+NUNCA = ["telefonia", "telefonic", " stfc ", "fixo-fixo", "fixo-movel", "comutado",
+         # 08/12/2026: mesmas palavras fora da saúde (microfilme, solda, inspeção de bagagem)
+         "densidade optica", "densidade logaritmica", "microfilm", "reflexao e transparencia",
+         "radiografia industrial", "ensaio nao destrutivo", "ensaios nao destrutivos", "gamagrafia",
+         "inspecao de solda", "bagagem", "bagagens", "inspecao de seguranca", "scanner corporal"]
 # Laudo de ECG sem exame de imagem não é da TRX, mesmo com "telerradiologia" no texto.
 ECG = ["eletrocardiogra", "eletrocardiograf", " ecg "]
-MODALIDADE = ["raio-x", "raio x", "raios x", "radiograf", "tomograf", "ressonanc", "mamograf", "densitometr",
-              "radiologic"]
+MODALIDADE = ["raio-x", "raio x", "raios x", "radiograf", "tomograf", "ressonanc", "mamograf",
+              "densitometria", "radiologic"]
 # Encaixe: alta = laudo remoto de imagem; baixa = trabalho presencial ou preço abaixo do piso.
 PRESENCIAL = ["plantoes", "plantao", "por quilometro", "r$/km", "deslocamento", "biopsia", "ultrassonografia",
               "ultrassom", "usg", "doppler", "carga horaria", "tecnico em radiologia", "tecnicos em radiologia",
@@ -91,15 +112,15 @@ def buscar(termo):
         req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "central-trx/1.0",
                                                            "Accept": "application/json"})
         doc = None
-        for tentativa in range(4):  # o PNCP às vezes derruba a conexão; tenta de novo com espera
+        for tentativa in range(3):  # o PNCP às vezes derruba a conexão; tenta de novo com espera
             try:
-                with urllib.request.urlopen(req, timeout=40) as r:
+                with urllib.request.urlopen(req, timeout=30) as r:
                     doc = json.load(r)
                 break
             except Exception:
-                if tentativa == 3:
+                if tentativa == 2:
                     raise
-                time.sleep(5 * (tentativa + 1) ** 2)
+                time.sleep(4 * (tentativa + 1) ** 2)
         lote = doc.get("items") or []
         itens += lote
         if len(lote) < 100:
@@ -141,10 +162,20 @@ def linha_de(it, agora):
     }
 
 
+def texto_de(it):
+    """Título e objeto sem acento, com espaço nas pontas e pontuação de fronteira trocada por espaço
+    (" obra." e " sus," também casam)."""
+    t = sem_acento(f"{it.get('title', '')} {it.get('description', '')}")
+    return " " + re.sub(r"[.,;:()\[\]]", " ", t) + " "
+
+
 def relevante(it):
-    txt = " " + sem_acento(f"{it.get('title', '')} {it.get('description', '')}") + " "
+    txt = texto_de(it)
     img = any(k in txt for k in IMAGEM)
     if any(k in txt for k in NUNCA):
+        return False
+    # O nome do órgão entra só no teste de saúde (Fundo Municipal de Saúde com objeto curto).
+    if not any(k in txt + " " + sem_acento(it.get("orgao_nome", "")) + " " for k in SAUDE):
         return False
     if any(k in txt for k in ECG) and not any(k in txt for k in MODALIDADE):
         return False
@@ -157,7 +188,7 @@ def encaixe_texto(it):
     """Encaixe só pelo texto do edital: alta, media ou baixa (com motivo).
     Laudo remoto de imagem = alta; laudo remoto junto com parte presencial = media;
     só presencial (realização de exames, ultrassom, plantão) = baixa."""
-    txt = " " + sem_acento(f"{it.get('title', '')} {it.get('description', '')}") + " "
+    txt = texto_de(it)
     # Prioridade maxima ISGH (Marcos, 08/11/2026): qualquer processo do Instituto sobe direto.
     if " isgh " in txt or "instituto de saude e gestao hospitalar" in txt:
         return "alta", ""
@@ -234,7 +265,7 @@ def limpar_ruido(api, H, ix, agora):
         r = r + [""] * (len(H) - len(r))
         if r[ix["Origem"]] != ORIGEM or r[ix["Fase"]].strip().lower() != "mapeado":
             continue
-        if relevante({"title": r[ix["Edital"]], "description": r[ix["Objeto"]]}):
+        if relevante({"title": r[ix["Edital"]], "description": r[ix["Objeto"]], "orgao_nome": r[ix["Orgao"]]}):
             if "Responsavel" in ix and not str(r[ix["Responsavel"]]).strip():
                 mud.append({"range": f"{ABA}!{col(ix['Responsavel'] + 1)}{n}", "values": [["Carla"]]})
             bloq = str(r[ix["Bloqueio"]]).strip() if "Bloqueio" in ix else ""
@@ -313,24 +344,38 @@ def main():
         prazos = 0
         print(f"::warning::Completar prazos falhou: {e}")
 
-    achados, erros = {}, 0
-    from concurrent.futures import ThreadPoolExecutor
+    achados = {}
     # O PNCP derruba conexões quando recebe muitas buscas juntas. Cada rodada faz os 4 termos de
     # telelaudo e metade dos outros (alternando pela hora): todo termo é buscado ao menos a cada 2 h.
     fixos, resto = TERMOS[:4], TERMOS[4:]
     hora = dt.datetime.now(TZ).hour
     termos = fixos + [t for i, t in enumerate(resto) if i % 2 == hora % 2]
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        futuros = {t: ex.submit(buscar, t) for t in termos}
-    for t, f in futuros.items():
-        try:
-            for it in f.result():
-                rid = str(it.get("numero_controle_pncp") or "").strip()
-                if rid and relevante(it):
-                    achados[rid] = it
-        except Exception as e:  # um termo com erro não derruba os outros
-            erros += 1
-            print(f"::warning::PNCP falhou para '{t}': {e}")
+    # Revisão de 08/12/2026: com duas buscas ao mesmo tempo, 5 de 12 termos falhavam em média por
+    # rodada (236 rodadas de 25/11 a 08/12; só 2 sem falha). Agora uma busca por vez, com pausa, e
+    # os termos que falharem têm uma segunda volta no fim, enquanto houver tempo.
+    inicio, falhou = time.time(), []
+    for volta in (1, 2):
+        fila, falhou = (termos if volta == 1 else falhou), []
+        if volta == 2 and fila:
+            if time.time() - inicio > 360:
+                break
+            print(f"  segunda volta para {len(fila)} termos que falharam")
+            time.sleep(20)
+        for n, t in enumerate(fila):
+            if time.time() - inicio > 540:  # o passo tem 12 min; o resto fica para a próxima hora
+                falhou += fila[n:]
+                print(f"::warning::Tempo esgotado; {len(fila) - n} termos ficam para a próxima rodada")
+                break
+            try:
+                for it in buscar(t):
+                    rid = str(it.get("numero_controle_pncp") or "").strip()
+                    if rid and relevante(it):
+                        achados[rid] = it
+            except Exception as e:  # um termo com erro não derruba os outros
+                falhou.append(t)
+                print(f"::warning::PNCP falhou para '{t}' (volta {volta}): {e}")
+            time.sleep(2)
+    erros = len(falhou)
     if erros == len(termos):
         print(f"Radar PNCP: {limpas} linhas de ruído descartadas; PNCP não respondeu a nenhum termo.")
         sys.exit(1)
