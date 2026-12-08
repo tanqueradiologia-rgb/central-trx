@@ -564,6 +564,42 @@ def entregas_geral(path):
             for k, v in out.items()}
 
 
+def pacotes(path):
+    """Pacotes e bolsoes por hospital e modalidade (08/12/2026, pedido do Marcos). Chaves da aba
+    Producao_Params no formato "<campo> SIGLA|MOD": pacote (quantidade de laudos), pacote_inicio
+    (DD/MM/AAAA; so as entregas emitidas a partir desta data contam no bolsao, e o relatorio diario
+    recomeca do zero), pacote_rotulo (texto do campo Contrato) e pacote_parte (letra das medicoes na
+    planilha de cobranca). Devolve {"HRVJ|RM": {"qtd": 600, "inicio": "05/12/2026", ...}}. Sem as
+    chaves, devolve {} e a tela segue com o que estava no codigo."""
+    try:
+        pv = json.load(open(path, encoding="utf-8"))
+    except Exception:
+        return {}
+    out = {}
+    for d in _tab(pv.get("params") or []):
+        k = txt(d.get("Chave")).strip()
+        m = re.match(r"^(pacote|pacote_inicio|pacote_rotulo|pacote_parte)\s+([A-Za-z0-9]+)\|([A-Za-z]+)$", k)
+        if not m:
+            continue
+        campo, chave = m.group(1), m.group(2).upper() + "|" + m.group(3).upper()
+        v = txt(d.get("Valor")).strip()
+        if not v:
+            continue
+        p = out.setdefault(chave, {})
+        if campo == "pacote":
+            n = num(v)
+            if n and n > 0:
+                p["qtd"] = int(n)
+        elif campo == "pacote_inicio":
+            if re.match(r"^\d{2}/\d{2}/\d{4}$", v):
+                p["inicio"] = v
+        elif campo == "pacote_rotulo":
+            p["rotulo"] = v[:60]
+        else:
+            p["parte"] = re.sub(r"[^A-Z]", "", v.upper())[:1]
+    return {k: v for k, v in out.items() if v}
+
+
 def producao_socios(path):
     """Abas Producao_Params, Producao_Socios e Escala_Socios da Pipeline Licitacoes (11/11/2026).
 
@@ -1178,6 +1214,7 @@ def main():
         "destaque_isgh": destaque_isgh(a.destaque) if a.destaque else [],
         "isgh_dossie": isgh_dossie(a.dossie) if a.dossie else [],
         "producao_socios": producao_socios(a.producao) if a.producao else {},
+        "pacotes": pacotes(a.producao) if a.producao else {},
         "mural": mural(a.mural) if a.mural else [],
         "tarefas_status": tarefas_status(a.tarefas) if a.tarefas else [],
         "entregas_hrvj": entregas_hrvj(a.entregas) if a.entregas else [],
