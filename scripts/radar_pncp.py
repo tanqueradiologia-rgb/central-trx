@@ -49,7 +49,7 @@ REMOTO = ["telemedicina", "a distancia", "remot", "telelaudo", "pacs"]
 # fora por "aquisicao", "fornecimento de", "locacao de", "manutencao" e pelo nome do aparelho.
 # "obra" casava dentro de "cobrança" e "manobra"; agora só a palavra inteira.
 FORA = [" obra ", " obras ", "fornecimento de equipament", "aquisicao de equipament", "densitometro", "tomografo",
-        "ressonador", "negatoscop", "coerencia optica", " rmn ", "mamografo", "aparelho de raio", "aquisicao", "compra de", "insumo", "filme radiograf",
+        "ressonador", "negatoscop", "coerencia optica", "mamografo", "aparelho de raio", "aquisicao", "compra de", "insumo", "filme radiograf",
         "filme radiolog", "konica", "manutencao", "calibracao", "dosimetr", "gadolin",
         "marcacao pre-cirurgica", "protecao radiologica", "odontolog", "veterinar", "eletrocardiograma",
         "ecg", "holter", "eletroencefalo", "analises clinicas", "esteriliza", "medicina do trabalho",

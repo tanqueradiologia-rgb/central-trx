@@ -27,19 +27,26 @@ def linha(it):
 def main():
     antigo = carregar(sys.argv[1]) if len(sys.argv) > 1 else novo
     vistos, por_termo, falhas = {}, {}, []
-    for t in novo.TERMOS:
-        try:
-            itens = novo.buscar(t)
-        except Exception as e:
-            falhas.append(t)
-            print(f"::warning::falhou '{t}': {e}")
-            continue
-        por_termo[t] = len(itens)
-        for it in itens:
-            rid = str(it.get("numero_controle_pncp") or "").strip()
-            if rid:
-                vistos.setdefault(rid, (it, set()))[1].add(t)
-        time.sleep(2)
+    fila = list(novo.TERMOS)
+    for volta in (1, 2, 3):  # o PNCP derruba conexões; os que falham voltam no fim
+        falhas = []
+        for t in fila:
+            try:
+                itens = novo.buscar(t)
+            except Exception as e:
+                falhas.append(t)
+                print(f"::warning::falhou '{t}' (volta {volta}): {e}")
+                continue
+            por_termo[t] = len(itens)
+            for it in itens:
+                rid = str(it.get("numero_controle_pncp") or "").strip()
+                if rid:
+                    vistos.setdefault(rid, (it, set()))[1].add(t)
+            time.sleep(2)
+        if not falhas:
+            break
+        fila = falhas
+        time.sleep(30)
     print("\n== Resultados por termo (abertos no PNCP) ==")
     for t, n in por_termo.items():
         print(f"  {n:4d}  {t}{'  (novo)' if t not in antigo.TERMOS else ''}")
