@@ -2283,6 +2283,12 @@ const lFis=(function(){
 const REL_ENTREGAS = (D && D.entregas_hrvj) || [];
 /* 20/11/2026: banco de entregas dos outros hospitais e modalidades, {"HRI|TC": [[data,total],...]} */
 const REL_ENT_GERAL = (D && D.entregas_geral) || {};
+/* 08/12/2026 (pedido do Marcos): pacote ou bolsão de cada hospital e modalidade mora na aba
+   Producao_Params (chaves "pacote", "pacote_inicio", "pacote_rotulo" e "pacote_parte" seguidas de
+   SIGLA|MOD). O HRVJ fechou o pacote de 500 RM em 04/12 e abriu o bolsão de 600 RM: com
+   pacote_inicio, só contam as entregas emitidas a partir dessa data e o relatório recomeça do zero.
+   {"HRVJ|RM": {qtd:600, inicio:"05/12/2026", rotulo:"...", parte:"C"}} */
+const REL_PACOTES = (D && D.pacotes) || {};
 const lRel = (function(){
   const corpo = $("#rel-corpo");
   const KB = "trx-rel-base", CK = "central-mural-cred", KH = "trx-rel-entregas-cache";
@@ -2300,10 +2306,23 @@ const lRel = (function(){
     {sigla:"HRI",  termos:["hri","itapipoca"], cliente:"Hospital Regional de Itapipoca (HRI) · ISGH", rot:{}, pacote:{}},
     {sigla:"HUC",  termos:["huc","universitario do ceara"], cliente:"Hospital Universitário do Ceará (HUC) · ISGH", rot:{}, pacote:{}}
   ];
+  // o que estiver na Producao_Params (REL_PACOTES) vale mais que o escrito acima
+  Object.keys(REL_PACOTES).forEach(k=>{ const p = REL_PACOTES[k], sg = k.split("|")[0], md = k.split("|")[1];
+    const c = CONTRATOS.find(x=>x.sigla===sg); if(!c || !md) return;
+    if(p.qtd) c.pacote[md] = String(p.qtd);
+    if(p.rotulo) c.rot[md] = p.rotulo; else if(p.qtd) c.rot[md] = "Pacote "+p.qtd+" "+md; });
+  const pacoteDe = ch => REL_PACOTES[ch||LEGADO] || null;
   const PRECO_MOD = {RM:"99", TC:"53", RX:"5", ACOR:"212", MMG:"23"};
   // números de medição por contrato na planilha de cobrança (HRVJ: Parte A pacote e Parte B; HRI: H-1 a H-6)
-  const MED_NUMS = {HRVJ:["A-1","A-2","B-1","B-2","B-3","B-4","B-5","B-6"], HRI:["H-1","H-2","H-3","H-4","H-5","H-6"]};
+  // C-1 a C-6: bolsão de 600 RM do HRVJ, aberto em dezembro/2026 (linhas C na aba Medicoes)
+  const MED_NUMS = {HRVJ:["A-1","A-2","B-1","B-2","B-3","B-4","B-5","B-6","C-1","C-2","C-3","C-4","C-5","C-6"], HRI:["H-1","H-2","H-3","H-4","H-5","H-6"]};
   const medNums = sig => MED_NUMS[sig] || [1,2,3,4,5,6].map(n=>String(sig||"X").charAt(0)+"-"+n);
+  // com pacote_parte na Producao_Params, a medição guardada de outra Parte não serve de padrão
+  function medPadrao(sig, leg, pac){
+    const guardada = ls("trx-rel-mednum"+(leg?"":"-"+sig)), lista = medNums(sig);
+    if(pac && pac.parte && !(guardada && guardada.charAt(0)===pac.parte)) return lista.find(n=>n.charAt(0)===pac.parte) || lista[0];
+    return guardada || lista[sig==="HRVJ"?1:0];
+  }
   const MOD_NOME = {RM:"Ressonância Magnética (RM)", TC:"Tomografia Computadorizada (TC)", RX:"Radiografia (RX)", MMG:"Mamografia (MMG)", US:"Ultrassonografia (US)", DO:"Densitometria Óssea (DO)", ACOR:"Angiotomografia de Coronárias"};
   const MOD_ROT = m => m==="ACOR" ? "Angio de coronárias" : m;
   const suf = () => (SEL && SEL.chave!==LEGADO) ? "-"+SEL.chave : "";
@@ -2469,7 +2488,9 @@ const lRel = (function(){
     let extra=[]; try{ const c=JSON.parse(ls(KH+suf())||"null"); if(c && c.em && Date.now()-c.em < 3*3600*1000) extra=c.lista||[]; }catch(e){ extra=[]; }
     const m={};
     const fonte = (!SEL || SEL.chave===LEGADO) ? REL_ENTREGAS : (REL_ENT_GERAL[SEL.chave]||[]);
-    fonte.concat(extra).forEach(e=>{ if(e && e[0] && e[1]) m[e[0]]=parseInt(e[1],10)||0; });
+    // bolsão novo: entrega emitida antes do início dele é do pacote anterior e não serve de base
+    const p = pacoteDe(SEL ? SEL.chave : LEGADO), ini = p && p.inicio ? dIso(p.inicio) : "";
+    fonte.concat(extra).forEach(e=>{ if(e && e[0] && e[1] && (!ini || dIso(e[0]) >= ini)) m[e[0]]=parseInt(e[1],10)||0; });
     return Object.keys(m).map(d=>[d,m[d]]).sort((a,b)=>dIso(a[0])<dIso(b[0])?-1:1);
   }
   function entregaAnterior(ate){
@@ -2799,6 +2820,7 @@ const lRel = (function(){
     const leg = !SEL || SEL.chave===LEGADO;
     const sig = (SEL && SEL.sigla) || "HRVJ", md = (SEL && SEL.mod) || "RM";
     const abaEnt = leg ? "Entregas_HRVJ" : "Entregas_Geral";
+    const PAC = pacoteDe(SEL ? SEL.chave : LEGADO);
     // um arquivo com mais de um hospital ou modalidade: a pessoa escolhe qual relatório montar
     const seletor = GRUPOS.length > 1
       ? '<div class="pr-sec">Hospital e modalidade</div><div class="band"><p class="meta" style="margin:0 0 8px">Este arquivo traz <b>'+GRUPOS.length+'</b> conjuntos. O relatório diário e o fechamento para nota fiscal saem um por hospital, com todas as modalidades dele em uma folha, cada uma com o seu preço. As entregas e a produção seguem por modalidade: escolha uma por vez.</p><div style="display:flex;flex-wrap:wrap;gap:8px">'
@@ -2819,12 +2841,12 @@ const lRel = (function(){
       + (md==="ACOR" ? '<div class="band" style="border-left:4px solid var(--warn,#c98a00);"><b>Angiotomografia de coronárias é um conjunto à parte da TC.</b> Tem preço próprio: confira o valor por laudo antes do fechamento. A produção só grava depois que a linha de repasse dela existir na aba Producao_Params.</div>' : '')
       + '<div class="pr-sec">Dados do relatório</div><div class="band"><div class="pr-regua">'
       + '<div><label>Cliente<br><input id="rl-cliente" style="width:100%" value="'+esc(ls("trx-rel-cliente"+suf())||D.cliente||"Hospital Regional do Vale do Jaguaribe (HRVJ) · ISGH")+'"></label></div>'
-      + '<div><label>Contrato<br><input id="rl-contrato" style="width:100%" value="'+esc(ls("trx-rel-contrato"+suf())||(SEL&&SEL.rot)||(leg?"Pacote 500 RM":"Contrato por produção"))+'"></label>'
+      + '<div><label>Contrato<br><input id="rl-contrato" style="width:100%" value="'+esc((PAC&&SEL&&SEL.rot)||ls("trx-rel-contrato"+suf())||(SEL&&SEL.rot)||(leg?"Pacote 500 RM":"Contrato por produção"))+'"></label>'
       + '<label>Medição<br><input id="rl-medicao" style="width:100%" value="'+esc(ls("trx-rel-medicao"+suf())||(leg?"1ª quinzena · A-1":"1ª medição"))+'"></label></div>'
       + '<div><label>Emissão<br><input id="rl-emissao" style="width:100%" value="'+hoje()+'"></label>'
       + '<label>Valor por laudo<br><input id="rl-preco" style="width:100%" value="'+esc(ls("trx-rel-preco"+suf())||PRECO_MOD[md]||"")+'"></label></div>'
       + '<div><label>Total da entrega anterior <span class="meta" id="rl-basequando">'+esc(baseQuando?'('+baseQuando+')':'(sem entrega guardada: até a antevéspera, pelo arquivo)')+'</span><br><input id="rl-base" type="number" style="width:100%" value="'+base+'"></label>'
-      + '<label>Pacote contratado<br><input id="rl-pacote" type="number" style="width:100%" value="'+esc(ls("trx-rel-pacote"+suf())||(SEL?SEL.pacote:"500"))+'"></label>'
+      + '<label>Pacote contratado<br><input id="rl-pacote" type="number" style="width:100%" value="'+esc((PAC&&PAC.qtd?String(PAC.qtd):"")||ls("trx-rel-pacote"+suf())||(SEL?SEL.pacote:"500"))+'"></label>'
       + '<label>Prazo de pagamento<br><input id="rl-prazo" style="width:100%" value="'+esc(ls("trx-rel-prazo"+suf())||"10 dias")+'"></label></div>'
       + '</div></div>'
       + '<div class="pr-sec">Gerar</div><div class="band" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">'
@@ -2839,7 +2861,7 @@ const lRel = (function(){
       /* 01/12/2026 (pedido do Marcos): a medição vai para a planilha de cobrança com TODAS as
          modalidades do hospital na mesma linha, porque a nota é uma só, no valor total. Cada
          contrato tem a sua aba (HRVJ em Medicoes, HRI em Medicoes_HRI); precisa do app v21. */
-      + '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end"><label>Medição<br><select id="rl-mednum">'+medNums(sig).map(n=>'<option'+(n===(ls("trx-rel-mednum"+(leg?"":"-"+sig))||medNums(sig)[sig==="HRVJ"?1:0])?' selected':'')+'>'+n+'</option>').join("")+'</select></label>'
+      + '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end"><label>Medição<br><select id="rl-mednum">'+medNums(sig).map(n=>'<option'+(n===medPadrao(sig,leg,PAC)?' selected':'')+'>'+n+'</option>').join("")+'</select></label>'
       + '<div class="meta" style="max-width:420px">Laudos acumulados que vão para a linha da medição, por modalidade (total do arquivo): <b>'+esc(gruposDoHospital().map(g=>MOD_ROT(g.mod)+" "+g.n).join(" · "))+'</b></div>'
       + '<button type="button" id="rl-medgravar">Registrar a medição do '+esc(sig)+' na planilha de cobrança</button><span class="meta" id="rl-medmsg"></span></div>'
       + '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">'
@@ -3002,7 +3024,11 @@ const lRel = (function(){
     const hojeIso = (()=>{ const h=hoje(); return h.slice(6,10)+"-"+h.slice(3,5); })();
     const linhaMes = x => { const fim = ultimoDia(x.per), aberto = x.per >= hojeIso;
       const falta = !aberto && dIso(x.d.ultimo) < dIso(fim);
-      return x.per+": "+x.d.total+" exames ("+x.d.primeiro+" a "+x.d.ultimo+")"+(aberto?", mês em curso":"")+(falta?", ATENÇÃO: o arquivo para antes de "+fim:""); };
+      // 08/12/2026: arquivo que começa depois do dia 1 (o bolsão novo do HRVJ sai do zero) apaga
+      // a produção dos dias anteriores do mês, que já estava lançada
+      const tarde = x.per !== PROD_INICIO && x.d.primeiro && x.d.primeiro.slice(0,2) !== "01";
+      return x.per+": "+x.d.total+" exames ("+x.d.primeiro+" a "+x.d.ultimo+")"+(aberto?", mês em curso":"")+(falta?", ATENÇÃO: o arquivo para antes de "+fim:"")
+        +(tarde?"\n   ATENÇÃO: o arquivo começa em "+x.d.primeiro+". Laudos de 01/"+x.per.slice(5,7)+" até a véspera que já estavam lançados serão APAGADOS. Use um arquivo do mês inteiro.":""); };
     if(!confirm("Gravar a produção de "+f.mod+" do "+sig+" pelo mês da assinatura?\n\n"+meses.map(linhaMes).join("\n")+"\n\nO que já estava lançado para esse hospital, modalidade e mês será substituído. Confira se o arquivo começa no primeiro dia de cada mês listado.")) return;
     msg("Atualizando a produção…");
     const feitos = [];
