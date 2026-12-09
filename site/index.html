@@ -3029,6 +3029,18 @@ const lRel = (function(){
       const tarde = x.per !== PROD_INICIO && x.d.primeiro && x.d.primeiro.slice(0,2) !== "01";
       return x.per+": "+x.d.total+" exames ("+x.d.primeiro+" a "+x.d.ultimo+")"+(aberto?", mês em curso":"")+(falta?", ATENÇÃO: o arquivo para antes de "+fim:"")
         +(tarde?"\n   ATENÇÃO: o arquivo começa em "+x.d.primeiro+". Laudos de 01/"+x.per.slice(5,7)+" até a véspera que já estavam lançados serão APAGADOS. Use um arquivo do mês inteiro.":""); };
+    /* 09/12/2026 (pedido do Marcos): o aviso não bastou. Em 09/12 a produção de dezembro da RM do HRVJ
+       foi gravada com o arquivo do bolsão (07 e 08/12) e apagou os 46 laudos de 01 a 03/12. Agora o mês
+       cujo arquivo começa depois do dia 3 não é gravado; só passa se a pessoa digitar SUBSTITUIR
+       (contrato novo que começa no meio do mês). Dias 2 e 3 seguem com o aviso, por causa de feriado. */
+    const parcial = meses.filter(x => x.per !== PROD_INICIO && x.d.primeiro && +x.d.primeiro.slice(0,2) > 3);
+    if(parcial.length){
+      const txtP = parcial.map(x=>x.per+" começa em "+x.d.primeiro).join("; ");
+      const r = prompt("ARQUIVO INCOMPLETO: "+txtP+".\n\nGravar assim APAGA a produção já lançada do dia 01 até a véspera, para todos os médicos. "
+        +"Exporte do sistema um arquivo do mês inteiro (do dia 01 até hoje) e grave com ele. O arquivo do bolsão serve só para o relatório diário.\n\n"
+        +"Só se o contrato começou no meio do mês, digite SUBSTITUIR para gravar mesmo assim.");
+      if(String(r||"").trim().toUpperCase() !== "SUBSTITUIR"){ msg("Nada foi gravado: "+txtP+". Use um arquivo do mês inteiro para a produção."); return; }
+    }
     if(!confirm("Gravar a produção de "+f.mod+" do "+sig+" pelo mês da assinatura?\n\n"+meses.map(linhaMes).join("\n")+"\n\nO que já estava lançado para esse hospital, modalidade e mês será substituído. Confira se o arquivo começa no primeiro dia de cada mês listado.")) return;
     msg("Atualizando a produção…");
     const feitos = [];
