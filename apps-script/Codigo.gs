@@ -73,9 +73,8 @@ const ROTEIRO = lerRoteiro_();
 
 // Fases e responsáveis seguem o roteiro comercial (aba Roteiro da Pipeline Licitações). A validação da planilha usa as mesmas listas.
 const FASES_CLINICA = Object.keys(ROTEIRO.particulares.fases);
-// 'Gestor' virou dois papeis nominais em 06/11/2026 (pedido da Carla): a passagem da linha avisa
-// so quem assume. O papel coletivo 'Gestor' continua na aba Equipe e na mencao @gestor do contrato.
-const RESP_CLINICA = ['Carla', 'Gestor Bruno', 'Gestora Thalyta', 'Socios medicos', 'Marcos', 'Bruno Sato', 'TI'];
+// Sem gestores desde 09/12/2026 (decisao do Marcos): o papel de gestor do contrato e da Carla.
+const RESP_CLINICA = ['Carla', 'Socios medicos', 'Marcos', 'Bruno Sato', 'TI'];
 const FASES_PROCESSO = ['Mapeado', 'Em contato', 'Contato feito', 'Lendo edital', 'Montando habilitacao', 'Documentos enviados', 'Proposta enviada',
   'Em analise', 'Em julgamento', 'Habilitado', 'Credenciado', 'Ganho', 'Implantacao', 'Em operacao', 'Perdido', 'Descartado'];
 const FASES_SEM_PROCESSO = ['Em aberto', 'E-mail enviado', 'Documentos enviados', 'Respondeu', 'Reuniao marcada',
@@ -219,7 +218,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 23 };
+    else if (p.action === 'versao') out = { versao: 24 };
     else if (p.action === 'demonstrativoNotas') out = demonstrativoNotas(p.cred);
     else if (p.action === 'demonstrativoMedico') out = demonstrativoMedico(p.cred, p.q);
     else if (p.action === 'notaLaudosGravar') out = notaLaudosGravar(p.cred, p.n);
@@ -281,7 +280,7 @@ function equipe_() {
   });
 }
 
-/** Quem recebe aviso quando uma linha passa para "quem": nome da pessoa ou papel do roteiro (Gestor, Socios medicos...). */
+/** Quem recebe aviso quando uma linha passa para "quem": nome da pessoa ou papel do roteiro (Socios medicos, TI...). */
 function emailsDe_(quem, eq) {
   const q = String(quem || '').trim().toLowerCase();
   if (!q) return [];
@@ -429,7 +428,7 @@ function salvar(pedido) {
 
     const nota = String(pedido.nota || '').trim();
     const eq = equipe_();
-    // menção a um papel (ex.: "papel:Gestor") vale para todos que têm esse papel na aba Equipe
+    // menção a um papel (ex.: "papel:TI") vale para todos que têm esse papel na aba Equipe
     let menc = [];
     (pedido.mencoes || []).filter(String).forEach(function (m) {
       (m.indexOf('papel:') === 0 ? emailsDe_(m.slice(6), eq) : [m]).forEach(function (x) { if (menc.indexOf(x) < 0) menc.push(x); });
