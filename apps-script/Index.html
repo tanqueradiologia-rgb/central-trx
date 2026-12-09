@@ -157,7 +157,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <div class="bd" id="lAvisos"></div>
 </aside>
 <aside id="pMural" class="avp" hidden aria-labelledby="tMural">
-  <div class="hd"><div><h2 id="tMural">Mural da equipe</h2><div class="meta">Recados gerais. @apelido marca alguém (marcos, carla, natalia, brunosato, henrique, vinicius, diogo, bruno, thalyta, ana, adair). O mural também aparece na Central.</div></div><button class="btn" id="fMural" type="button">Fechar</button></div>
+  <div class="hd"><div><h2 id="tMural">Mural da equipe</h2><div class="meta">Recados gerais. @apelido marca alguém (marcos, carla, natalia, brunosato, henrique, vinicius, diogo, ana, adair). O mural também aparece na Central.</div></div><button class="btn" id="fMural" type="button">Fechar</button></div>
   <div class="bd">
     <form id="fPostar" style="display:flex;gap:8px;margin-bottom:12px">
       <input type="text" id="mMsg" maxlength="1000" placeholder="Escreva um recado para a equipe…" style="flex:1" required>
@@ -316,9 +316,9 @@ function campo(nome, cfg, valor){
   if(cfg.tipo==="email") return '<label'+full+'>'+lbl.replace(/^Email$/,"E-mail")+'<input type="email" name="'+nome+'" value="'+esc(valor)+'"></label>';
   return '<label'+full+'>'+lbl+'<input type="text" name="'+nome+'" value="'+esc(valor)+'"></label>';
 }
-var NOME_PAPEL={"Socios medicos":"sócios médicos","Gestor":"gestor do contrato","Gestor Bruno":"gestor Bruno","Gestora Thalyta":"gestora Thalyta"};
-// Gestor Bruno e Gestora Thalyta sao o mesmo papel do roteiro ("Gestor"): nao sao divergencia de responsavel.
-var PAPEL_BASE={"Gestor Bruno":"Gestor","Gestora Thalyta":"Gestor"};
+var NOME_PAPEL={"Socios medicos":"sócios médicos"};
+// Sem gestores desde 09/12/2026: nao ha papel equivalente a outro.
+var PAPEL_BASE={};
 function base(x){ return PAPEL_BASE[x]||x; }
 function mesmoPapel(a,b){ return base(a)===base(b); }
 function papel(x){ return NOME_PAPEL[x]||x||"—"; }
@@ -356,7 +356,7 @@ function abrir(r){
   $("#nota").value=""; $("#msg").textContent=""; $("#msg").className="msg";
   var eq=(D.equipe||[]).filter(function(e){return e.email;}), grupos={};
   eq.forEach(function(e){ (e.papeis||[]).forEach(function(p){ (grupos[p]=grupos[p]||0); grupos[p]++; }); });
-  $("#menc").innerHTML=Object.keys(grupos).filter(function(p){return ["Gestor","Socios medicos","TI"].indexOf(p)>=0;}).map(function(p){ return '<label class="grp"><input type="checkbox" value="papel:'+esc(p)+'"> @'+esc(papel(p))+'</label>'; }).join("")+
+  $("#menc").innerHTML=Object.keys(grupos).filter(function(p){return ["Socios medicos","TI"].indexOf(p)>=0;}).map(function(p){ return '<label class="grp"><input type="checkbox" value="papel:'+esc(p)+'"> @'+esc(papel(p))+'</label>'; }).join("")+
     eq.filter(function(e){return e.email.toLowerCase()!==String(D.usuario).toLowerCase();}).map(function(e){ return '<label><input type="checkbox" value="'+esc(e.email)+'"> @'+esc(e.apelido)+'</label>'; }).join("") || '<span class="meta">Cadastre a equipe na aba Equipe da planilha para poder marcar pessoas.</span>';
   var h=(D.historico[r._k]||[]).slice().reverse();
   $("#tl").innerHTML = h.length ? h.map(function(x){

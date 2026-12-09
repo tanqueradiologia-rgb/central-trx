@@ -1136,15 +1136,15 @@ function band(barId, legId, parts, list, test){
 /* ---------- ROTEIRO comercial (config/roteiro.json): orienta, não decide ---------- */
 const RT = window.ROTEIRO || null;
 const FRT = {clinicas:"particulares", licitacoes:"licitacoes", quadro:"quadro"};
-const NOME_PAPEL = {"Socios medicos":"sócios médicos","Gestor":"gestor do contrato","Gestor Bruno":"gestor Bruno","Gestora Thalyta":"gestora Thalyta"};
-// Gestor Bruno e Gestora Thalyta sao o mesmo papel do roteiro ("Gestor"): nao sao divergencia de responsavel.
-const PAPEL_BASE = {"Gestor Bruno":"Gestor","Gestora Thalyta":"Gestor"};
+const NOME_PAPEL = {"Socios medicos":"sócios médicos"};
+// Sem gestores desde 09/12/2026: nao ha papel equivalente a outro.
+const PAPEL_BASE = {};
 const base = x => PAPEL_BASE[x] || x;
 const mesmoPapel = (a,b) => base(a) === base(b);
 const papel = x => NOME_PAPEL[x] || x || "—";
 /* Post-its (28/11/2026): a cor do papel diz com quem o item está. Papéis conhecidos têm cor fixa;
    nome novo cai na cor 8, e linha sem dono na 0 (cinza). */
-const PI_FIXO = {"Carla":1,"Gestor":2,"Gestor Bruno":2,"Socios medicos":3,"Marcos":4,"Bruno Sato":5,"TI":6,"Gestora Thalyta":7};
+const PI_FIXO = {"Carla":1,"Socios medicos":3,"Marcos":4,"Bruno Sato":5,"TI":6};
 const piCor = x => !x ? 0 : (PI_FIXO[x] || 8);
 function piLegenda(rows){
   const v={}; rows.forEach(r=>{ const k=r.resp||""; v[k]=(v[k]||0)+1; });
@@ -1474,7 +1474,7 @@ const lPr = makeList({
   const el=$("#hoje"); if(!el) return;
   const IG = D.destaque_isgh||[];
   const sa = s => String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().trim();
-  const PESSOA = {"gestor bruno":"Bruno","gestora thalyta":"Thalyta"};
+  const PESSOA = {};
   const donos = s => String(s||"").replace(/\([^)]*\)/g," ").split(/,| e |;|\/|&/i)
       .map(x=>x.trim()).filter(Boolean).map(x=>PESSOA[sa(x)]||x);
   const nomes=new Map();
@@ -1833,7 +1833,7 @@ const lRot = (function(){
       if(!achou) soltos.push(o); });
     const objHtml=l=>(l||[]).map(o=>'<span class="kb-obj'+(o.st==="feito"?' ok':'')+'">Objetivo da semana'+(o.st==="feito"?' (feito)':'')+': '+esc(o.t)+(o.dono?' · '+esc(o.dono):'')+'</span>').join("");
     const col7='<div class="rt-col fecho"><h3><span>7. Coordenação por cliente</span><b title="Clientes em produção">'+fecho.length+'</b></h3>'
-      +'<div class="dono">Dono: gestor do contrato<span class="pz-tag com">fechamento do processo</span></div>'
+      +'<div class="dono">Dono: Carla<span class="pz-tag com">fechamento do processo</span></div>'
       +(fecho.map(x=>'<a class="rt-it pi pi-'+piCor(x.resp)+'" href="'+x.href+'"'+(x.src==="contratos"?'':' target="_blank" rel="noopener"')+'><span class="t">'+tagIsgh(x.nome,x.contrato&&x.contrato.parte,x.contrato&&x.contrato.n)+esc(x.nome)+'</span>'
         +'<span class="s">'+esc(x.tipo)+' · '+esc(x.fase)+(x.contrato&&x.src!=="contratos"?' · contrato '+esc(x.contrato.st.toLowerCase()):'')+'</span>'
         +(x.resp?'<span class="kb-pe"><span class="kb-resp">'+esc(papel(x.resp))+'</span></span>':'')+objHtml(x.obj)+'</a>').join("")
