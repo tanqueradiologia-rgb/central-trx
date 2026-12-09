@@ -94,6 +94,16 @@ PISOS = [("RX", ["raio-x", "raio x", "raios x", "radiograf", " rx "], 10.00),
          ("MMG", ["mamograf"], 22.22),
          ("TC", ["tomograf"], 49.00),
          ("RM", ["ressonanc"], 89.00)]
+# Varredura da API oficial de dados abertos (09/12/2026). A busca por palavra (/api/search) fecha a
+# conexão de quem não se identifica como navegador; a API de consulta aceita o robô identificado.
+# Ela não busca por palavra: lista toda contratação publicada num dia, por modalidade, 50 por página.
+# Cada rodada lê algumas páginas e guarda onde parou na aba Radar_Varredura.
+CONSULTA = "https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao"
+UA_ROBO = "central-trx/1.0 (+https://github.com/tanqueradiologia-rgb/central-trx)"
+# 6 pregão eletrônico, 7 pregão presencial, 8 dispensa, 9 inexigibilidade, 12 credenciamento,
+# 4 e 5 concorrência eletrônica e presencial.
+MODALIDADES = [12, 6, 8, 9, 4, 7, 5]
+ABA_CURSOR = "Radar_Varredura"
 DESCARTE_FASE = "Descartado"
 DESCARTE_MOTIVO = "Ruído do radar PNCP da nuvem (fora do filtro de telelaudo)"
 URL = "https://pncp.gov.br/api/search/"
@@ -133,6 +143,98 @@ def buscar(termo):
 def data_br(v):
     m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(v or ""))
     return f"{m.group(3)}/{m.group(2)}/{m.group(1)}" if m else ""
+
+
+def consultar_pagina(data, mod, pagina):
+    """Uma página de contratações publicadas em `data` (AAAAMMDD) na modalidade `mod`.
+    Devolve (itens no formato da busca, total de páginas)."""
+    q = urllib.parse.urlencode({"dataInicial": data, "dataFinal": data, "codigoModalidadeContratacao": mod,
+                                "pagina": pagina, "tamanhoPagina": 50})
+    req = urllib.request.Request(f"{CONSULTA}?{q}", headers={"User-Agent": UA_ROBO, "Accept": "application/json"})
+    for tentativa in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                if r.status == 204:  # 204 = nenhum registro, não é erro
+                    return [], 0
+                doc = json.load(r)
+            break
+        except Exception:
+            if tentativa == 2:
+                raise
+            time.sleep(10 * (tentativa + 1))
+    itens = []
+    for c in doc.get("data") or []:
+        org, uni = c.get("orgaoEntidade") or {}, c.get("unidadeOrgao") or {}
+        itens.append({
+            "numero_controle_pncp": c.get("numeroControlePNCP"),
+            "title": f"{c.get('modalidadeNome') or ''} {c.get('numeroCompra') or ''}/{c.get('anoCompra') or ''}".strip(),
+            "description": c.get("objetoCompra") or "",
+            "orgao_nome": org.get("razaoSocial") or "",
+            "orgao_cnpj": org.get("cnpj") or "",
+            "ano": c.get("anoCompra"),
+            "numero_sequencial": c.get("sequencialCompra"),
+            "municipio_nome": uni.get("municipioNome") or "",
+            "uf": uni.get("ufSigla") or "",
+            "modalidade_licitacao_nome": c.get("modalidadeNome") or "",
+            "valor_global": c.get("valorTotalEstimado"),
+            "data_fim_vigencia": c.get("dataEncerramentoProposta"),
+        })
+    return itens, int(doc.get("totalPaginas") or 0)
+
+
+def ler_cursor(api):
+    """(data AAAAMMDD, índice da modalidade, página). Sem aba ou sem valor: ontem, do começo."""
+    ontem = (dt.datetime.now(TZ).date() - dt.timedelta(days=1)).strftime("%Y%m%d")
+    try:
+        v = api.values().get(spreadsheetId=SHEET_ID, range=f"{ABA_CURSOR}!B1:B3").execute().get("values", [])
+        data, mi, pag = str(v[0][0]), int(v[1][0]), int(v[2][0])
+        if re.fullmatch(r"\d{8}", data):
+            return data, mi, pag
+    except Exception:
+        try:  # a aba ainda não existe: cria
+            api.batchUpdate(spreadsheetId=SHEET_ID, body={"requests": [
+                {"addSheet": {"properties": {"title": ABA_CURSOR}}}]}).execute()
+        except Exception:
+            pass
+    return ontem, 0, 1
+
+
+def gravar_cursor(api, data, mi, pag, agora):
+    api.values().update(spreadsheetId=SHEET_ID, range=f"{ABA_CURSOR}!A1:B4", valueInputOption="RAW", body={
+        "values": [["data (AAAAMMDD)", data], ["modalidade (indice)", mi], ["pagina", pag],
+                   ["atualizado em", agora]]}).execute()
+
+
+def varrer(data, mi, pag, limite_s, achados):
+    """Lê páginas a partir do cursor até o tempo acabar. Devolve o cursor novo e quantas páginas leu.
+    Terminado um dia passado, segue para o dia seguinte; terminado hoje, recomeça hoje do início
+    (o que já está na planilha não entra de novo)."""
+    inicio, lidas = time.time(), 0
+    hoje = dt.datetime.now(TZ).date().strftime("%Y%m%d")
+    while time.time() - inicio < limite_s:
+        mod = MODALIDADES[mi]
+        try:
+            itens, paginas = consultar_pagina(data, mod, pag)
+        except Exception as e:
+            print(f"::warning::API de consulta falhou em {data} mod {mod} pág {pag}: {e}")
+            break
+        lidas += 1
+        for it in itens:
+            rid = str(it.get("numero_controle_pncp") or "").strip()
+            if rid and relevante(it):
+                achados[rid] = it
+        if pag < paginas:
+            pag += 1
+        elif mi + 1 < len(MODALIDADES):
+            mi, pag = mi + 1, 1
+        else:
+            d = dt.datetime.strptime(data, "%Y%m%d").date()
+            data = data if data >= hoje else (d + dt.timedelta(days=1)).strftime("%Y%m%d")
+            mi, pag = 0, 1
+            if data == hoje and d.strftime("%Y%m%d") == hoje:
+                break  # hoje inteiro lido nesta rodada; a próxima recomeça
+        time.sleep(4)
+    return data, mi, pag, lidas
 
 
 def linha_de(it, agora):
@@ -357,12 +459,12 @@ def main():
     for volta in (1, 2):
         fila, falhou = (termos if volta == 1 else falhou), []
         if volta == 2 and fila:
-            if time.time() - inicio > 360:
+            if time.time() - inicio > 180:
                 break
             print(f"  segunda volta para {len(fila)} termos que falharam")
             time.sleep(20)
         for n, t in enumerate(fila):
-            if time.time() - inicio > 540:  # o passo tem 12 min; o resto fica para a próxima hora
+            if time.time() - inicio > 240:  # a busca tem 4 min; o resto da rodada é da varredura
                 falhou += fila[n:]
                 print(f"::warning::Tempo esgotado; {len(fila) - n} termos ficam para a próxima rodada")
                 break
@@ -376,8 +478,15 @@ def main():
                 print(f"::warning::PNCP falhou para '{t}' (volta {volta}): {e}")
             time.sleep(2)
     erros = len(falhou)
-    if erros == len(termos):
-        print(f"Radar PNCP: {limpas} linhas de ruído descartadas; PNCP não respondeu a nenhum termo.")
+    antes = len(achados)
+    data, mi, pag = ler_cursor(api)
+    cursor_antes = f"{data} mod {MODALIDADES[mi]} pág {pag}"
+    data, mi, pag, lidas = varrer(data, mi, pag, 420, achados)
+    gravar_cursor(api, data, mi, pag, agora)
+    print(f"  varredura da API oficial: {lidas} páginas de {cursor_antes} até {data} mod {MODALIDADES[mi]} "
+          f"pág {pag}; {len(achados) - antes} editais relevantes a mais que a busca")
+    if erros == len(termos) and not lidas:
+        print(f"Radar PNCP: {limpas} linhas de ruído descartadas; PNCP não respondeu.")
         sys.exit(1)
 
     ids = api.values().get(spreadsheetId=SHEET_ID, range=f"{ABA}!{col(ix['ID'] + 1)}2:{col(ix['ID'] + 1)}") \
@@ -398,7 +507,8 @@ def main():
         api.values().append(spreadsheetId=SHEET_ID, range=f"{ABA}!A1", valueInputOption="RAW",
                             insertDataOption="INSERT_ROWS", body={"values": novas}).execute()
     print(f"Radar PNCP: {len(achados)} editais relevantes abertos, {len(novas)} novos na planilha, "
-          f"{limpas} linhas de ruído descartadas, {prazos} prazos completados, {len(termos)} termos, {erros} com erro.")
+          f"{limpas} linhas de ruído descartadas, {prazos} prazos completados, {len(termos)} termos, {erros} com erro, "
+          f"{lidas} páginas da API oficial.")
 
 
 if __name__ == "__main__":

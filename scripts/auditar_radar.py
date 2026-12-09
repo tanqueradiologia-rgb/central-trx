@@ -75,6 +75,19 @@ def main():
         enc, mot = novo.encaixe_texto(it)
         print(f"  [{enc}] " + linha(it))
 
+    if hasattr(novo, "varrer"):
+        # Varredura da API oficial sobre o dia de ontem, sem gravar nada.
+        ontem = (novo.dt.datetime.now(novo.TZ).date() - novo.dt.timedelta(days=1)).strftime("%Y%m%d")
+        achados = {}
+        data, mi, pag, lidas = novo.varrer(ontem, 0, 1, int(os.environ.get("VARREDURA_S", "900")), achados)
+        aceitos_busca = {rid for rid, (it, _) in vistos.items() if novo.relevante(it)}
+        so_api = [it for rid, it in achados.items() if rid not in aceitos_busca]
+        print(f"\n== Varredura da API oficial: {lidas} páginas de {ontem}, parou em {data} mod "
+              f"{novo.MODALIDADES[mi]} pág {pag}; {len(achados)} relevantes, {len(so_api)} que a busca não achou ==")
+        for it in so_api:
+            enc, mot = novo.encaixe_texto(it)
+            print(f"  [{enc}] " + linha(it))
+
 
 if __name__ == "__main__":
     main()
