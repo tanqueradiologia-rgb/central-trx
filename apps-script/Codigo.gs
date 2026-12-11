@@ -1,5 +1,11 @@
 /**
- * Central TRX · Edição — v23 (07/12/2026): demonstrativo por médico na nota fiscal. A aba Relatórios
+ * Central TRX · Edição — v25 (11/12/2026): a produção ACUMULA por intervalo de datas e a medição
+ *   respeita o fim do período. producaoLancar deixa de trocar o mês inteiro: só sai da aba o bloco
+ *   cujo intervalo de assinatura cabe dentro do arquivo novo; bloco de outros dias fica como está
+ *   e arquivo que cobre só parte de um bloco não é gravado. medicaoGravar recebe os laudos por dia
+ *   (m.porDia): a medição escolhida fica com o que foi finalizado até o fim do período dela e o
+ *   que veio depois vai para as medições seguintes da mesma Parte. Pedido do Marcos, 11/12/2026.
+ *   v23 (07/12/2026): demonstrativo por médico na nota fiscal. A aba Relatórios
  *   lista as notas com laudos guardados (aba Notas_Laudos da planilha de cobrança), a Carla escolhe a
  *   nota e o médico e recebe laudos, valor faturado, PJ e CNPJ (aba Medicos_PJ) e o repasse pela
  *   régua da Producao_Params (o item principal; impostos ficam com a contabilidade). A aba
@@ -218,7 +224,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 24 };
+    else if (p.action === 'versao') out = { versao: 25 };
     else if (p.action === 'demonstrativoNotas') out = demonstrativoNotas(p.cred);
     else if (p.action === 'demonstrativoMedico') out = demonstrativoMedico(p.cred, p.q);
     else if (p.action === 'notaLaudosGravar') out = notaLaudosGravar(p.cred, p.n);
@@ -754,8 +760,14 @@ function emailEnviar(cred, m) {
 
 /* ---------------- Producao dos socios: lancamento pela aba Relatorios da Central (17/11/2026) ----------------
  * A Carla sobe a planilha de apuracao na Central, a pagina agrupa os laudos no navegador e manda para ca
- * a producao do periodo. Aqui as linhas daquele periodo/contrato/modalidade sao substituidas na aba
- * Producao_Socios da Pipeline Licitacoes; as linhas de credito ADM e de outros contratos ficam como estao.
+ * a producao do periodo, com o intervalo de datas de assinatura do arquivo. As linhas de credito
+ * ADM e de outros contratos ficam como estao.
+ * v25 (11/12/2026): o lancamento ACUMULA. Cada bloco de linhas guarda na Obs o intervalo
+ * "(assinados de DD/MM/AAAA a DD/MM/AAAA)". Do mesmo periodo + contrato + modalidade so sai o bloco
+ * cujo intervalo cabe inteiro dentro do intervalo do arquivo novo (o mesmo arquivo de novo, ou um
+ * que cobre mais dias). Bloco de outros dias fica. Se o arquivo novo cobre so parte de um bloco ja
+ * lancado, nada e gravado: nao da para separar os dias de um bloco somado. Antes o mes inteiro era
+ * trocado, e o arquivo do bolsao (que comeca no meio do mes) apagava os laudos do comeco do mes.
  * As colunas No_prazo e Horas_medianas ficam SEMPRE vazias: prazo nao e criterio entre socios.
  * Desde 17/11/2026 (v17): so lanca quem esta em producao_lancadores da Producao_Params, e o repasse
  * e a marca de socio sao calculados AQUI, pelas linhas repasse_padrao, "repasse: Nome" e socio_nomes
@@ -779,6 +791,14 @@ function producaoLancar(cred, d) {
   if (linhas.length > 100) throw new Error('Lancamento grande demais.');
   // v18: modalidade que nao e RM so entra com a linha de repasse dela na Producao_Params
   repasseDe_('', regua, modalidade);
+  // v25: intervalo de assinatura do arquivo. A pagina nova manda d.de e d.ate; a antiga traz na obs.
+  let novo = (dataBr_(d.de) && dataBr_(d.ate)) ? { de: dataBr_(d.de), ate: dataBr_(d.ate) } : null;
+  if (!novo) linhas.some(function (l) { novo = intervaloObs_(l.obs, periodo); return !!novo; });
+  if (!novo || novo.de > novo.ate) throw new Error('O lancamento veio sem o intervalo de datas de assinatura. Recarregue a Central e tente de novo; nada foi gravado.');
+  // o primeiro mes do contrato recebe tambem os dias de antes dele (30 e 31/10 do HRVJ), entao so o fim e conferido
+  if (novo.ate.slice(0, 6) !== periodo.replace('-', '')) throw new Error('O intervalo de datas nao termina no periodo ' + periodo + '. Nada foi gravado.');
+  const br = function (x) { return x.slice(6, 8) + '/' + x.slice(4, 6) + '/' + x.slice(0, 4); };
+  const marca = '(assinados de ' + br(novo.de) + ' a ' + br(novo.ate) + ')';
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) throw new Error('A planilha esta ocupada. Tente de novo em alguns segundos.');
@@ -788,18 +808,34 @@ function producaoLancar(cred, d) {
     const idx = cabecalho_(sh);
     PROD_COLS.forEach(function (c) { if (idx[c] === undefined) throw new Error('Falta a coluna ' + c + ' na aba ' + ABA_PROD + '.'); });
 
-    // tira as linhas do mesmo periodo + contrato + modalidade, de baixo para cima
+    // v25: do mesmo periodo + contrato + modalidade so sai o bloco que cabe dentro do arquivo novo.
+    // Primeiro confere tudo; so depois apaga, de baixo para cima. Ou entra tudo, ou nada.
     const ult = sh.getLastRow();
-    let tirou = 0;
+    let tirou = 0, mantidas = 0;
+    const sair = [];
     if (ult > 1) {
       const vals = sh.getRange(2, 1, ult - 1, sh.getLastColumn()).getDisplayValues();
       for (let i = vals.length - 1; i >= 0; i--) {
         const r = vals[i];
-        if (String(r[idx['Periodo']]).trim() === periodo &&
-            String(r[idx['Contrato']]).trim() === contrato &&
-            String(r[idx['Modalidade']]).trim() === modalidade) { sh.deleteRow(i + 2); tirou++; }
+        if (String(r[idx['Periodo']]).trim() !== periodo ||
+            String(r[idx['Contrato']]).trim() !== contrato ||
+            String(r[idx['Modalidade']]).trim() !== modalidade) continue;
+        const velho = intervaloObs_(r[idx['Obs']], periodo);
+        if (!velho) {
+          // linha antiga sem intervalo na Obs: vale como mes inteiro e so sai com arquivo do comeco do mes
+          if (parseInt(novo.de.slice(6, 8), 10) > 3) throw new Error('Ja existe producao de ' + modalidade + ' do ' + contrato + ' em ' + periodo + ' lancada sem intervalo de datas (linha ' + (i + 2) + '). Use um arquivo que comece no dia 01 do mes. Nada foi gravado.');
+          sair.push(i + 2);
+        } else if (velho.ate < novo.de || velho.de > novo.ate) {
+          mantidas++;   // bloco de outros dias: fica
+        } else if (velho.de >= novo.de && velho.ate <= novo.ate) {
+          sair.push(i + 2);   // bloco coberto pelo arquivo novo: sai e entra o novo
+        } else {
+          throw new Error('Este arquivo vai de ' + br(novo.de) + ' a ' + br(novo.ate) + ' e cobre so uma parte do que ja esta lancado de ' + modalidade + ' do ' + contrato
+            + ' (' + br(velho.de) + ' a ' + br(velho.ate) + '). Use um arquivo que comece em ' + br(velho.de) + ' ou antes e chegue ate ' + br(velho.ate) + ' ou depois. Nada foi gravado.');
+        }
       }
     }
+    sair.forEach(function (n) { sh.deleteRow(n); tirou++; });   // ja em ordem decrescente
 
     // escreve as novas na ordem das colunas da aba
     const larg = sh.getLastColumn();
@@ -820,13 +856,26 @@ function producaoLancar(cred, d) {
       const at = par === null ? 0 : Math.max(0, Math.min(ex, Math.floor(Number(l.at) || 0)));
       linha[idx['Repasse']] = Math.round(((ex - at) * base + at * (par || 0) / 2) * 100) / 100;
       linha[idx['Fator']] = 1;
-      linha[idx['Obs']] = (String(l.obs || '') + (at ? '; ' + at + ' de abdome total, par a R$ ' + par : '')).slice(0, 220);
+      // v25: a Obs sempre traz o intervalo do bloco, que e a chave da acumulacao
+      let obs = String(l.obs || '').slice(0, 150);
+      const jaTem = intervaloObs_(obs, periodo);
+      if (!jaTem || jaTem.de !== novo.de || jaTem.ate !== novo.ate) obs = (obs.replace(/\s*\(assinados de[^)]*\)/, '') + ' ' + marca).trim();
+      linha[idx['Obs']] = (obs + (at ? '; ' + at + ' de abdome total, par a R$ ' + par : '')).slice(0, 220);
       return linha;
     });
     const inicio = sh.getLastRow() + 1;
     sh.getRange(inicio, 1, novas.length, larg).setValues(novas);
-    return { tirou: tirou, gravou: novas.length, periodo: periodo, contrato: contrato };
+    return { tirou: tirou, mantidas: mantidas, gravou: novas.length, periodo: periodo, contrato: contrato, de: br(novo.de), ate: br(novo.ate) };
   } finally { lock.releaseLock(); }
+}
+
+/** Intervalo de assinatura gravado na Obs de um bloco: "(assinados de DD/MM[/AAAA] a DD/MM/AAAA".
+ *  Devolve {de, ate} em AAAAMMDD, ou null quando a Obs nao traz o intervalo. */
+function intervaloObs_(obs, periodo) {
+  const m = /assinados de (\d{2})\/(\d{2})(?:\/(\d{4}))? a (\d{2})\/(\d{2})\/(\d{4})/.exec(String(obs || ''));
+  if (!m) return null;
+  const de = (m[3] || m[6]) + m[2] + m[1], ate = m[6] + m[5] + m[4];
+  return de <= ate ? { de: de, ate: ate } : null;
 }
 
 /* ---------------- regua de repasse e quem pode lancar (v17, 17/11/2026) ---------------- */
@@ -996,7 +1045,13 @@ function entregaGuardar(cred, e) {
  * A medicao passa a receber todas as modalidades do hospital de uma vez (m.laudos = {RM, TC, RX,
  * ACOR}), cada uma na sua coluna da MESMA linha: RM em F, TC em G, RX em H e coronaria em U.
  * Cada contrato tem a sua aba: HRVJ em "Medicoes" (como sempre), os outros em "Medicoes_<sigla>"
- * (Medicoes_HRI aberta em 01/12/2026). m.laudos numerico continua valendo como RM, para a tela antiga. */
+ * (Medicoes_HRI aberta em 01/12/2026). m.laudos numerico continua valendo como RM, para a tela antiga.
+ * v25 (11/12/2026, pedido do Marcos): a medicao respeita o fim do periodo dela (coluna E). A pagina
+ * manda os laudos por dia de finalizacao (m.porDia = {RM: {"DD/MM/AAAA": n}, TC: {...}}). A medicao
+ * escolhida recebe o acumulado finalizado ate o fim do periodo dela, menos as anteriores da Parte.
+ * O que foi finalizado depois vai, pela data, para as medicoes seguintes da mesma Parte. Antes a H-1
+ * do HRI, fechada em 03/12, seguia recebendo o acumulado de cada dia e a H-2 ficava vazia.
+ * A data do relatorio (K) de medicao ja encerrada so e preenchida se estiver vazia. */
 
 const FATUR_ID = '14i23-uo6aCZ30SM-XoSKtrqIN4dyCmcsGyFZ1RdFCTk';
 const MED_COL = { RM: 6, TC: 7, RX: 8, ACOR: 21 };
@@ -1029,33 +1084,82 @@ function medicaoGravar(cred, m) {
     if (!linha) throw new Error('Nao achei a medicao ' + numero + ' na aba ' + nomeAba + '.');
     const parte = numero.charAt(0);
     const acima = linha > 2 ? sh.getRange(2, 1, linha - 2, MED_COL.ACOR).getValues() : [];
+    // v25: laudos por dia de finalizacao, para respeitar o fim do periodo de cada medicao
+    const porDia = {};
+    let temDias = !!(m.acumulado && m.porDia && typeof m.porDia === 'object');
+    if (temDias) mods.forEach(function (k) {
+      const o = m.porDia[k] || m.porDia[k.toLowerCase()], lista = [];
+      let soma = 0;
+      if (o && typeof o === 'object') Object.keys(o).forEach(function (dia) { const n = parseInt(o[dia], 10), iso = dataBr_(dia); if (iso && n > 0) { lista.push([iso, n]); soma += n; } });
+      if (soma !== laudos[k]) temDias = false;   // sem a conta por dia fechada, vale a regra antiga
+      porDia[k] = lista;
+    });
+    const fimDe = function (l) { return dataBr_(sh.getRange(l, 5).getDisplayValue()); };
+    const ate = function (k, iso) { return porDia[k].reduce(function (a, x) { return a + (x[0] <= iso ? x[1] : 0); }, 0); };
+    const entre = function (k, de, fim) { return porDia[k].reduce(function (a, x) { return a + (x[0] > de && x[0] <= fim ? x[1] : 0); }, 0); };
+    const fimSel = temDias ? fimDe(linha) : '';
     const resultado = {}, notas = [];
     mods.forEach(function (k) {
       const c = MED_COL[k], antes = sh.getRange(linha, c).getDisplayValue();
-      let gravar = laudos[k], anteriores = 0, deQuais = [];
+      let gravar = laudos[k], anteriores = 0, deQuais = [], base = laudos[k];
       if (m.acumulado) {
         acima.forEach(function (r) {
           const n = String(r[0]).trim().toUpperCase(), q = parseInt(r[c - 1], 10);
           if (n.charAt(0) === parte && /^[A-Z]-\d{1,2}$/.test(n) && q > 0) { anteriores += q; deQuais.push(n + ' ' + q); }
         });
-        gravar = laudos[k] - anteriores;
-        if (!(gravar > 0)) throw new Error('O acumulado de ' + k + ' (' + laudos[k] + ') nao passa do que ja esta nas medicoes anteriores (' + anteriores + '). Nada foi gravado.');
+        if (fimSel) base = ate(k, fimSel);
+        gravar = base - anteriores;
       }
-      resultado[k] = { laudos: gravar, antes: antes, acumulado: laudos[k], anteriores: anteriores };
-      notas.push(gravar + ' de ' + k + (anteriores ? ' (' + laudos[k] + ' acumulados menos ' + anteriores + ' de ' + deQuais.join(', ') + ')' : '') + (antes && String(antes) !== String(gravar) ? ' (antes: ' + antes + ')' : ''));
+      resultado[k] = { laudos: gravar, antes: antes, acumulado: laudos[k], anteriores: anteriores, ateFim: base, depois: laudos[k] - base };
+    });
+    // o que foi finalizado depois do fim do periodo vai para as medicoes seguintes da mesma Parte
+    const seguintes = [];
+    if (fimSel && mods.some(function (k) { return resultado[k].depois > 0; })) {
+      let fimAnt = fimSel;
+      for (let l = linha + 1; l <= col.length; l++) {
+        const n = String(col[l - 1][0]).trim().toUpperCase();
+        if (n.charAt(0) !== parte || !/^[A-Z]-\d{1,2}$/.test(n)) continue;
+        const f = fimDe(l); if (!f || f <= fimAnt) break;
+        const q = {}; let algum = false, resto = false;
+        mods.forEach(function (k) { q[k] = entre(k, fimAnt, f); if (q[k] > 0) algum = true; if (laudos[k] - ate(k, f) > 0) resto = true; });
+        if (algum) seguintes.push({ linha: l, numero: n, q: q, fim: f });
+        fimAnt = f;
+        if (!resto) break;
+      }
+      mods.forEach(function (k) {
+        const posto = seguintes.reduce(function (a, s) { return a + (s.q[k] || 0); }, 0);
+        if (posto !== resultado[k].depois) throw new Error('Ha ' + resultado[k].depois + ' laudos de ' + k + ' finalizados depois do fim da medicao ' + numero + ' e nao achei medicao seguinte da Parte ' + parte + ' com periodo para todos eles. Confira as datas na aba ' + nomeAba + '. Nada foi gravado.');
+      });
+    }
+    const cabe = function (k) { return resultado[k].laudos > 0 || (resultado[k].laudos === 0 && resultado[k].depois > 0 && !resultado[k].anteriores); };
+    mods.forEach(function (k) {
+      const r = resultado[k];
+      if (m.acumulado && !cabe(k)) throw new Error('O acumulado de ' + k + ' (' + (fimSel ? r.ateFim + ' ate o fim do periodo' : laudos[k]) + ') nao passa do que ja esta nas medicoes anteriores (' + r.anteriores + '). Nada foi gravado.');
+      notas.push(r.laudos + ' de ' + k + (r.anteriores || r.depois ? ' (' + r.ateFim + ' acumulados' + (r.depois ? ' ate o fim do periodo' : '') + (r.anteriores ? ' menos ' + r.anteriores + ' das anteriores' : '') + ')' : '') + (r.antes && String(r.antes) !== String(r.laudos) ? ' (antes: ' + r.antes + ')' : ''));
     });
     // so grava depois de conferir todas as modalidades: ou entra tudo, ou nada
-    mods.forEach(function (k) { sh.getRange(linha, MED_COL[k]).setValue(resultado[k].laudos); });
-    if (enviado) sh.getRange(linha, 11).setValue(enviado);
     const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm');
-    const obs = sh.getRange(linha, 20);
-    obs.setValue((String(obs.getValue() || '') + ' | ' + agora + ': ' + (eu.nome || eu.email) + ' gravou pela aba Relatórios ' + notas.join('; ')
-      + (enviado ? ', relatório de ' + enviado : '') + '.').replace(/^ \| /, ''));
+    const quem = eu.nome || eu.email;
+    const anota = function (l, texto) { const o = sh.getRange(l, 20); o.setValue((String(o.getValue() || '') + ' | ' + agora + ': ' + texto).replace(/^ \| /, '')); };
+    const encerrada = !!(fimSel && enviado && dataBr_(enviado) > fimSel && seguintes.length);
+    mods.forEach(function (k) { sh.getRange(linha, MED_COL[k]).setValue(resultado[k].laudos > 0 ? resultado[k].laudos : ''); });
+    if (enviado && (!encerrada || !sh.getRange(linha, 11).getDisplayValue())) sh.getRange(linha, 11).setValue(enviado);
+    anota(linha, quem + ' gravou pela aba Relatórios ' + notas.join('; ') + (enviado ? ', relatório de ' + enviado : '')
+      + (seguintes.length ? '. O que foi finalizado depois do fim do período foi para ' + seguintes.map(function (s) { return s.numero; }).join(', ') : '') + '.');
+    seguintes.forEach(function (s, i) {
+      const partes = [];
+      mods.forEach(function (k) { if (s.q[k] > 0) { sh.getRange(s.linha, MED_COL[k]).setValue(s.q[k]); partes.push(s.q[k] + ' de ' + k); } });
+      const ultima = i === seguintes.length - 1;
+      if (enviado && (ultima || !sh.getRange(s.linha, 11).getDisplayValue())) sh.getRange(s.linha, 11).setValue(enviado);
+      anota(s.linha, quem + ' gravou pela aba Relatórios ' + partes.join('; ') + ', finalizados depois de ' + fimAnterior_(i ? seguintes[i - 1].fim : fimSel) + (enviado ? ', relatório de ' + enviado : '') + '.');
+    });
     // compatibilidade com a tela antiga, que le j.laudos como RM
     const rm = resultado.RM || resultado[mods[0]];
-    return { numero: numero, contrato: contrato, aba: nomeAba, laudos: rm.laudos, antes: rm.antes, acumulado: rm.acumulado, anteriores: rm.anteriores, modalidades: resultado };
+    return { numero: numero, contrato: contrato, aba: nomeAba, laudos: rm.laudos, antes: rm.antes, acumulado: rm.acumulado, anteriores: rm.anteriores, modalidades: resultado,
+      seguintes: seguintes.map(function (s) { return { numero: s.numero, laudos: s.q }; }) };
   } finally { lock.releaseLock(); }
 }
+function fimAnterior_(iso) { return iso.slice(6, 8) + '/' + iso.slice(4, 6) + '/' + iso.slice(0, 4); }
 
 /* ---------------- demonstrativo por medico na nota fiscal (v23, 07/12/2026) ----------------
  * Pedido do Marcos (07/12/2026): o ISGH quer saber a participacao de cada medico, em especial dos
