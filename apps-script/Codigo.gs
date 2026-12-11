@@ -1,5 +1,10 @@
 /**
- * Central TRX · Edição — v25 (11/12/2026): a produção ACUMULA por intervalo de datas e a medição
+ * Central TRX · Edição — v26 (11/12/2026): a nota diz se já foi recebida. demonstrativoNotas e
+ *   demonstrativoMedico devolvem "recebida" (data) por nota: vale a coluna Recebida_em da aba
+ *   Notas_Fiscais e, vazia, a coluna "Pago em" da linha da medição (Medicoes ou Medicoes_<sigla>).
+ *   O fechamento de repasse por médico usa isso para dizer se o repasse já pode ser pago (regra do
+ *   Marcos: o médico recebe só os exames das notas já pagas). Pedido do Marcos, 11/12/2026.
+ *   v25 (11/12/2026): a produção ACUMULA por intervalo de datas e a medição
  *   respeita o fim do período. producaoLancar deixa de trocar o mês inteiro: só sai da aba o bloco
  *   cujo intervalo de assinatura cabe dentro do arquivo novo; bloco de outros dias fica como está
  *   e arquivo que cobre só parte de um bloco não é gravado. medicaoGravar recebe os laudos por dia
@@ -224,7 +229,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 25 };
+    else if (p.action === 'versao') out = { versao: 26 };
     else if (p.action === 'demonstrativoNotas') out = demonstrativoNotas(p.cred);
     else if (p.action === 'demonstrativoMedico') out = demonstrativoMedico(p.cred, p.q);
     else if (p.action === 'notaLaudosGravar') out = notaLaudosGravar(p.cred, p.n);
@@ -1169,7 +1174,8 @@ function fimAnterior_(iso) { return iso.slice(6, 8) + '/' + iso.slice(4, 6) + '/
  *   Notas_Laudos  uma linha por laudo faturado: Contrato | Medicao | NF | Acesso | Finalizado_em |
  *                 Exame | Modalidade | Medico | CRM | UF | Abdome_total | Valor_unitario
  *   Notas_Fiscais uma linha por nota: Contrato | Medicao | NF | Emissao | Competencia | Chave | Tomador |
- *                 CNPJ_tomador | Bruto | IRRF | CSRF | ISS | ISS_retido | Liquido | Servico | Obs
+ *                 CNPJ_tomador | Bruto | IRRF | CSRF | ISS | ISS_retido | Liquido | Servico | Obs | Recebida_em
+ *                 (Recebida_em vazia: vale o "Pago em" da medicao; v26, 11/12/2026)
  *   Medicos_PJ    Medico | CRM | UF | Socio | PJ | CNPJ | Obs
  * A participacao e proporcional ao valor dos laudos do medico na nota. Os impostos e as retencoes
  * saem na mesma proporcao. O repasse vem da Producao_Params (mesma regua do producaoLancar) e so
@@ -1199,6 +1205,22 @@ function chaveNota_(c, m) { return String(c || '').trim().toUpperCase() + '|' + 
 function ordData_(t) { const m = /^(\d{2})\/(\d{2})\/(\d{4})(.*)$/.exec(String(t || '').trim()); return m ? m[3] + m[2] + m[1] + m[4] : String(t || ''); }
 function mod_(m) { m = String(m || 'RM').trim().toUpperCase(); return m === 'MR' ? 'RM' : (m === 'CT' ? 'TC' : m); }
 
+/** Data em que a nota foi recebida (v26): Recebida_em da Notas_Fiscais ou, vazia, o "Pago em" da
+ *  linha da medicao. Devolve '' quando a nota ainda nao foi paga. pagos e um cache por contrato. */
+function recebidaDe_(ss, contrato, medicao, fiscal, pagos) {
+  const r = fiscal && String(fiscal.Recebida_em || '').trim();
+  if (r) return r;
+  const c = String(contrato || '').toUpperCase();
+  if (!pagos[c]) {
+    pagos[c] = {};
+    objetos_(ss, c === 'HRVJ' ? 'Medicoes' : 'Medicoes_' + c).forEach(function (l) {
+      const n = String(l['Nº'] || '').trim().toUpperCase(), pg = String(l['Pago em'] || '').trim();
+      if (n && pg) pagos[c][n] = pg;
+    });
+  }
+  return pagos[c][String(medicao || '').trim().toUpperCase()] || '';
+}
+
 /** Lista as notas com laudos guardados e os medicos de cada uma. */
 function demonstrativoNotas(cred) {
   lancador_(cred);
@@ -1207,7 +1229,7 @@ function demonstrativoNotas(cred) {
   const pj = pjMapa_(ss);
   const fiscais = {};
   objetos_(ss, ABA_NF).forEach(function (n) { fiscais[chaveNota_(n.Contrato, n.Medicao)] = n; });
-  const notas = {};
+  const notas = {}, pagos = {};
   objetos_(ss, ABA_NL).forEach(function (l) {
     const k = chaveNota_(l.Contrato, l.Medicao);
     if (!notas[k]) notas[k] = { contrato: l.Contrato.toUpperCase(), medicao: l.Medicao.toUpperCase(), nf: l.NF, laudos: 0, medicos: {} };
@@ -1218,6 +1240,7 @@ function demonstrativoNotas(cred) {
   return { notas: Object.keys(notas).map(function (k) {
     const n = notas[k], f = fiscais[k] || {};
     return { contrato: n.contrato, medicao: n.medicao, nf: n.nf || f.NF || '', emissao: f.Emissao || '', bruto: numBr_(f.Bruto), laudos: n.laudos,
+      recebida: recebidaDe_(ss, n.contrato, n.medicao, fiscais[k], pagos),
       medicos: Object.keys(n.medicos).map(function (m) { return { nome: m, laudos: n.medicos[m], socio: socioDe_(m, pj, regua) }; })
         .sort(function (a, b) { return b.laudos - a.laudos; }) };
   }).sort(function (a, b) { return a.contrato === b.contrato ? (a.medicao < b.medicao ? 1 : -1) : (a.contrato < b.contrato ? -1 : 1); }) };
@@ -1299,7 +1322,8 @@ function demonstrativoMedico(cred, q) {
     tomador: fiscal ? fiscal.Tomador : '', cnpjTomador: fiscal ? fiscal.CNPJ_tomador : '', servico: fiscal ? fiscal.Servico : '',
     bruto: r2(bruto), irrf: imp ? imp.irrf : null, csrf: imp ? imp.csrf : null, iss: imp ? imp.iss : null,
     issRetido: imp ? imp.issRetido : null, liquido: imp ? imp.liquido : null,
-    laudos: linhas.length, valorLaudos: r2(totalValor), inicio: ini, fim: fim, temFiscal: !!fiscal };
+    laudos: linhas.length, valorLaudos: r2(totalValor), inicio: ini, fim: fim, temFiscal: !!fiscal,
+    recebida: recebidaDe_(ss, linhas[0].Contrato, linhas[0].Medicao, fiscal, {}) };
 
   if (quem.charAt(0) === '*') {
     const parceiros = quem === '*parceiros';

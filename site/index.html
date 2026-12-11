@@ -3089,7 +3089,8 @@ const lRel = (function(){
   function demoTela(){
     const el = box(); if(!el) return;
     const ns = demoNotas;
-    const opNota = ns ? ns.map((n,i)=>'<option value="'+i+'">'+esc((n.nf?"NF "+n.nf+" · ":"")+n.contrato+" "+n.medicao+" · "+n.laudos+" laudos")+'</option>').join("") : "";
+    // v26 do app (11/12/2026): cada nota diz se já foi recebida; no app antigo o campo não vem.
+    const opNota = ns ? ns.map((n,i)=>'<option value="'+i+'">'+esc((n.nf?"NF "+n.nf+" · ":"")+n.contrato+" "+n.medicao+" · "+n.laudos+" laudos"+(n.recebida===undefined?"":n.recebida?" · recebida em "+n.recebida:" · não recebida"))+'</option>').join("") : "";
     el.innerHTML = '<div class="pr-sec">Demonstrativo por médico na nota</div><div class="band">'
       + '<p class="meta" style="margin:0 0 8px">Mostra a participação de um médico numa nota fiscal já emitida: os laudos dele, o <b>valor faturado</b> desses laudos e a participação na nota, com a PJ que o contrata. Esta é a versão para enviar ao hospital. Em <b>Versão</b>, <b>Uso interno</b> inclui o repasse que a TRX paga ao médico (régua da Producao_Params) e <b>Fechamento de repasse</b> mostra só quanto cada médico recebe pelos laudos daquela nota, sem valor faturado nem participação. As duas versões internas não saem da TRX. Os impostos ficam com o escritório de contabilidade e não entram aqui.</p>'
       + (ns ? (ns.length
@@ -3224,6 +3225,12 @@ const lRel = (function(){
       + '<div style="margin-left:auto;display:flex;gap:20px;text-align:right">'
       + extras.map(x=>{const q=x.split("|");return '<div style="border-left:1px solid '+CIANO+';padding-left:16px;white-space:nowrap">'+kick(q[0],"#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:18px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+esc(q[1])+'</div></div>';}).join("")
       + '</div></div>';
+  // Situação do recebimento da nota (app v26). No app antigo o campo não vem e nada aparece.
+  const tirasRep = N => N.recebida===undefined ? tirasNota(N)
+    : tiras([["Tomador", N.tomador || N.contrato],["Nota fiscal", (N.nf?"NFS-e "+N.nf:"—")+(N.emissao?" de "+N.emissao:"")],["Medição", N.contrato+" · "+N.medicao],["Laudos finalizados", dataSo(N.inicio)+" a "+dataSo(N.fim)],["Nota recebida", N.recebida ? "em "+N.recebida : "ainda não"]]);
+  const avisoRec = N => N.recebida===undefined ? ''
+    : N.recebida ? '<div style="border:1.5px solid #1b7f4b;color:#1b7f4b;border-radius:6px;padding:8px 14px;font-size:11px;font-weight:600">Nota recebida em '+esc(N.recebida)+'. Repasse liberado para pagamento.</div>'
+    : '<div style="border:1.5px solid #b3261e;color:#b3261e;border-radius:6px;padding:8px 14px;font-size:11px;font-weight:600">Nota ainda não recebida. Este repasse só é pago depois que o tomador pagar a nota.</div>';
   const repLaudo = (M, l) => { const m = M.modalidades.find(x=>x.mod===l.mod) || {};
     return (l.at && m.par!==null && m.par!==undefined) ? m.par/2 : (m.repasseUnit||0); };
   const totLinha = (rot, vals) => '<tr style="background:'+NAVY+'"><td style="padding:5px 10px;font-weight:700;color:#fff">'+rot+'</td>'
@@ -3239,13 +3246,13 @@ const lRel = (function(){
     const lista = M.laudosLista || [], POR = 38, pags = [];
     for(let i=0;i<lista.length;i+=POR) pags.push(lista.slice(i,i+POR));
     const rod = rodape(REP_TIT+" · "+(N.nf?"NFS-e "+N.nf:N.medicao)+" · "+M.nome);
-    const p1 = pagina(faixa(REP_TIT, "Repasse ao médico na nota") + tirasNota(N)
+    const p1 = pagina(faixa(REP_TIT, "Repasse ao médico na nota") + tirasRep(N)
       + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:11px">'
       + '<div style="display:grid;grid-template-columns:1.3fr 1fr;gap:22px"><div>'+sec("Médico")
       + parDemo("Nome",M.nome)+parDemo("CRM",(M.crm||"—")+(M.uf?"/"+M.uf:""))+parDemo("Vínculo",vinc)
       + (M.socio ? "" : parDemo("Pessoa jurídica",M.pj||"não informada")+parDemo("CNPJ",M.cnpj||"não informado"))+'</div>'
       + '<div>'+sec("Nota fiscal")+parDemo("Prestador","TRX DIGNOSTICO DIGITAL LTDA")+parDemo("Tomador",N.tomador||"—")+parDemo("Nota",(N.nf?"NFS-e "+N.nf:"—")+(N.emissao?" de "+N.emissao:""))+'</div></div>'
-      + destaque("Repasse do médico nesta nota", sR?"—":money(M.repasse), ['Laudos|'+M.laudos])
+      + destaque("Repasse do médico nesta nota", sR?"—":money(M.repasse), ['Laudos|'+M.laudos]) + avisoRec(N)
       + '<div>'+sec("Composição do repasse")+tab+'</div>'
       + '<div>'+sec("Critério")+'<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
       + '<li>Entram os laudos assinados pelo médico que compõem esta nota, cada um pelo repasse por laudo da régua da TRX para a modalidade'+(M.socio?'':', conforme o contrato de prestação de serviços com a pessoa jurídica dele')+'.</li>'
@@ -3272,9 +3279,9 @@ const lRel = (function(){
       + tdD(esc(r.nome)+'<div style="font-size:9px;color:'+TXT2+'">CRM '+esc((r.crm||"—")+(r.uf?"/"+r.uf:""))+(r.socio?" · sócio":(r.pj?" · "+esc(r.pj)+(r.cnpj?" · "+esc(r.cnpj):""):""))+'</div>')
       + tdD(String(r.laudos),"right") + tdD('<span style="font-size:9.5px">'+comp(r)+'</span>',"right")
       + tdD(r.repasse===null?"—":money(r.repasse),"right",true) + '</tr>').join("");
-    return pagina(faixa(REP_TIT, parc ? "Repasse dos médicos parceiros na nota" : soc ? "Repasse dos sócios na nota" : "Repasse dos médicos na nota") + tirasNota(N)
+    return pagina(faixa(REP_TIT, parc ? "Repasse dos médicos parceiros na nota" : soc ? "Repasse dos sócios na nota" : "Repasse dos médicos na nota") + tirasRep(N)
       + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:11px">'
-      + destaque("Repasse "+GRUPO+" nesta nota", money(tot.rep), [(soc?'Sócios|':'Médicos|')+R.length,'Laudos|'+tot.laudos])
+      + destaque("Repasse "+GRUPO+" nesta nota", money(tot.rep), [(soc?'Sócios|':'Médicos|')+R.length,'Laudos|'+tot.laudos]) + avisoRec(N)
       + '<div>'+sec(parc?"Repasse por médico parceiro":soc?"Repasse por sócio":"Repasse por médico")
       + '<table style="width:100%;border-collapse:collapse;font-size:10.5px">'+cab(thD("Médico")+thD("Laudos","right","60px")+thD("Por modalidade","right","170px")+thD("Repasse","right","110px"))
       + '<tbody>'+linhas+totLinha("Total"+(parc||soc?" "+GRUPO:""), [String(tot.laudos), "", money(tot.rep)])+'</tbody></table></div>'
