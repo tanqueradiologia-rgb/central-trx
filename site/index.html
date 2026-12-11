@@ -2857,7 +2857,7 @@ const lRel = (function(){
       + '<p class="meta">O botão abre a janela de impressão do navegador: escolha <b>Salvar como PDF</b>. A conta do intervalo sai sozinha contra a última entrega da lista aqui embaixo. Depois de enviar o relatório, clique em <b>Guardar como última entrega</b> para que o de amanhã compare com este.</p>'
       + '<div class="band" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><button type="button" id="rl-guardar">Guardar como última entrega</button><span class="meta">O relatório diário já guarda sozinho. Este botão serve para corrigir ou guardar sem gerar o documento.</span><span class="meta" id="rl-guardado"></span></div>'
       + '<div class="pr-sec">Produção e cobrança</div>'
-      + '<div class="band"><p class="meta" style="margin:0 0 8px"><b>Atualizar a produção</b> grava na planilha a produção de <b>'+esc(md)+'</b> do <b>'+esc(sig)+'</b> em <b>'+esc(perProd)+'</b> com tudo que está neste conjunto ('+esc(D.primeiro)+' a '+esc(D.ultimo)+') e substitui o que já estava lançado para esse mês. Por isso o arquivo tem de ser o acumulado. O repasse de cada médico é aplicado pela planilha (aba Producao_Params), não por esta tela.</p>'
+      + '<div class="band"><p class="meta" style="margin:0 0 8px"><b>Atualizar a produção</b> grava na planilha a produção de <b>'+esc(md)+'</b> do <b>'+esc(sig)+'</b> em <b>'+esc(perProd)+'</b> com tudo que está neste conjunto ('+esc(D.primeiro)+' a '+esc(D.ultimo)+'). O que já estava lançado para outros dias do mês fica como está; só é trocado o que este arquivo cobre. O repasse de cada médico é aplicado pela planilha (aba Producao_Params), não por esta tela.</p>'
       /* 01/12/2026 (pedido do Marcos): a medição vai para a planilha de cobrança com TODAS as
          modalidades do hospital na mesma linha, porque a nota é uma só, no valor total. Cada
          contrato tem a sua aba (HRVJ em Medicoes, HRI em Medicoes_HRI); precisa do app v21. */
@@ -2986,13 +2986,19 @@ const lRel = (function(){
     if($("#rl-medgravar")) $("#rl-medgravar").addEventListener("click", async ()=>{ const m=$("#rl-medmsg");
       const numero=$("#rl-mednum").value, em=$("#rl-emissao").value||hoje();
       const sig=(SEL&&SEL.sigla)||"HRVJ", leg=!SEL||SEL.chave===LEGADO;
-      const laudos={}; gruposDoHospital().forEach(g=>{ laudos[g.mod]=g.n; });
+      /* 11/12/2026 (pedido do Marcos): a medição respeita o fim do período dela. Vão junto os laudos
+         por dia de finalização; o app v25 deixa na medição escolhida só o que foi finalizado até o
+         fim do período e manda o resto para as medições seguintes (a H-1 do HRI seguia recebendo
+         o acumulado de cada dia depois de fechada). */
+      const laudos={}, porDia={}; gruposDoHospital().forEach(g=>{ laudos[g.mod]=g.n; porDia[g.mod]=comSel(g, d=>Object.assign({}, d.dias)); });
       const lista=Object.keys(laudos).map(k=>laudos[k]+" de "+MOD_ROT(k)).join(", ");
-      if(!confirm("Registrar a medição "+numero+" do "+sig+" com "+lista+" (acumulados), relatório enviado em "+em+"? A planilha recebe só os laudos do período de cada modalidade: o acumulado menos o que já está nas medições anteriores.")) return;
+      if(!confirm("Registrar a medição "+numero+" do "+sig+" com "+lista+" (acumulados), relatório enviado em "+em+"? A planilha recebe só os laudos do período de cada modalidade: o acumulado até o fim do período da medição, menos o que já está nas anteriores. O que foi finalizado depois do fim do período vai para a medição seguinte.")) return;
       ls("trx-rel-mednum"+(leg?"":"-"+sig),numero); m.textContent="Gravando…";
-      try{ const j = await posta({action:"medicaoGravar", m:{numero:numero, contrato:sig, laudos:laudos, enviadoEm:em, acumulado:true}}, 21);
+      try{ const j = await posta({action:"medicaoGravar", m:{numero:numero, contrato:sig, laudos:laudos, porDia:porDia, enviadoEm:em, acumulado:true}}, 25);
         const r=j.modalidades||{}; const partes=Object.keys(r).map(k=>r[k].laudos+" de "+MOD_ROT(k)+(r[k].anteriores?" ("+r[k].acumulado+" acumulados menos "+r[k].anteriores+" anteriores)":"")+(r[k].antes&&String(r[k].antes)!==String(r[k].laudos)?" (antes estava "+r[k].antes+")":""));
-        m.textContent = "Gravado na medição "+j.numero+" (aba "+(j.aba||"")+"): "+(partes.length?partes.join("; "):j.laudos+" laudos do período")+".";
+        const seg=(j.seguintes||[]).map(x=>x.numero+": "+Object.keys(x.laudos).filter(k=>x.laudos[k]>0).map(k=>x.laudos[k]+" de "+MOD_ROT(k)).join(", "));
+        m.textContent = "Gravado na medição "+j.numero+" (aba "+(j.aba||"")+"): "+(partes.length?partes.join("; "):j.laudos+" laudos do período")+"."
+          +(seg.length?" Finalizados depois do fim do período, gravados em "+seg.join("; ")+".":"");
       }catch(e){ m.textContent = String((e&&e.message)||e); } });
     $("#rl-prod").addEventListener("click", ()=>mandarProducao(msg));
   }
@@ -3024,24 +3030,13 @@ const lRel = (function(){
     const hojeIso = (()=>{ const h=hoje(); return h.slice(6,10)+"-"+h.slice(3,5); })();
     const linhaMes = x => { const fim = ultimoDia(x.per), aberto = x.per >= hojeIso;
       const falta = !aberto && dIso(x.d.ultimo) < dIso(fim);
-      // 08/12/2026: arquivo que começa depois do dia 1 (o bolsão novo do HRVJ sai do zero) apaga
-      // a produção dos dias anteriores do mês, que já estava lançada
-      const tarde = x.per !== PROD_INICIO && x.d.primeiro && x.d.primeiro.slice(0,2) !== "01";
-      return x.per+": "+x.d.total+" exames ("+x.d.primeiro+" a "+x.d.ultimo+")"+(aberto?", mês em curso":"")+(falta?", ATENÇÃO: o arquivo para antes de "+fim:"")
-        +(tarde?"\n   ATENÇÃO: o arquivo começa em "+x.d.primeiro+". Laudos de 01/"+x.per.slice(5,7)+" até a véspera que já estavam lançados serão APAGADOS. Use um arquivo do mês inteiro.":""); };
-    /* 09/12/2026 (pedido do Marcos): o aviso não bastou. Em 09/12 a produção de dezembro da RM do HRVJ
-       foi gravada com o arquivo do bolsão (07 e 08/12) e apagou os 46 laudos de 01 a 03/12. Agora o mês
-       cujo arquivo começa depois do dia 3 não é gravado; só passa se a pessoa digitar SUBSTITUIR
-       (contrato novo que começa no meio do mês). Dias 2 e 3 seguem com o aviso, por causa de feriado. */
-    const parcial = meses.filter(x => x.per !== PROD_INICIO && x.d.primeiro && +x.d.primeiro.slice(0,2) > 3);
-    if(parcial.length){
-      const txtP = parcial.map(x=>x.per+" começa em "+x.d.primeiro).join("; ");
-      const r = prompt("ARQUIVO INCOMPLETO: "+txtP+".\n\nGravar assim APAGA a produção já lançada do dia 01 até a véspera, para todos os médicos. "
-        +"Exporte do sistema um arquivo do mês inteiro (do dia 01 até hoje) e grave com ele. O arquivo do bolsão serve só para o relatório diário.\n\n"
-        +"Só se o contrato começou no meio do mês, digite SUBSTITUIR para gravar mesmo assim.");
-      if(String(r||"").trim().toUpperCase() !== "SUBSTITUIR"){ msg("Nada foi gravado: "+txtP+". Use um arquivo do mês inteiro para a produção."); return; }
-    }
-    if(!confirm("Gravar a produção de "+f.mod+" do "+sig+" pelo mês da assinatura?\n\n"+meses.map(linhaMes).join("\n")+"\n\nO que já estava lançado para esse hospital, modalidade e mês será substituído. Confira se o arquivo começa no primeiro dia de cada mês listado.")) return;
+      return x.per+": "+x.d.total+" exames ("+x.d.primeiro+" a "+x.d.ultimo+")"+(aberto?", mês em curso":"")+(falta?", ATENÇÃO: o arquivo para antes de "+fim:""); };
+    /* 11/12/2026 (pedido do Marcos): a produção ACUMULA. O app v25 guarda cada lançamento com o
+       intervalo de assinatura do arquivo e só troca o que esse intervalo cobre; o que já estava
+       lançado para outros dias do mês fica. O arquivo do bolsão, que começa no meio do mês, deixou
+       de apagar os laudos do começo do mês, e a trava SUBSTITUIR de 09/12 saiu. Arquivo que cobre
+       só parte de um bloco já lançado é recusado pelo app, sem gravar nada. */
+    if(!confirm("Gravar a produção de "+f.mod+" do "+sig+" pelo mês da assinatura?\n\n"+meses.map(linhaMes).join("\n")+"\n\nSó é trocado o que este arquivo cobre. O que já estava lançado para outros dias do mês fica como está.")) return;
     msg("Atualizando a produção…");
     const feitos = [];
     for(const x of meses){
@@ -3050,8 +3045,8 @@ const lRel = (function(){
         obs:"Lançado pela aba Relatórios em "+f.emissao+" (assinados de "+x.d.primeiro+" a "+x.d.ultimo+")"
       }));
       try{
-        const j = await posta({action:"producaoLancar", dados:{periodo:x.per, contrato:sig, modalidade:f.mod, linhas:linhas}});
-        feitos.push(x.per+" com "+x.d.total+" exames ("+j.gravou+" linhas"+(j.tirou?", "+j.tirou+" substituídas":"")+")");
+        const j = await posta({action:"producaoLancar", dados:{periodo:x.per, contrato:sig, modalidade:f.mod, de:x.d.primeiro, ate:x.d.ultimo, linhas:linhas}}, 25);
+        feitos.push(x.per+" com "+x.d.total+" exames de "+x.d.primeiro+" a "+x.d.ultimo+" ("+j.gravou+" linhas"+(j.tirou?", "+j.tirou+" substituídas":"")+(j.mantidas?", "+j.mantidas+" de outros dias mantidas":"")+")");
       }catch(e){ msg((feitos.length?"Gravado: "+feitos.join("; ")+". ":"")+"Falhou em "+x.per+": "+String((e&&e.message)||e)); return; }
     }
     msg("Produção de "+f.mod+" do "+sig+" atualizada pelo mês da assinatura: "+feitos.join("; ")+". Aparece na aba Produção dos sócios na próxima rodada.");
