@@ -3091,12 +3091,12 @@ const lRel = (function(){
     const ns = demoNotas;
     const opNota = ns ? ns.map((n,i)=>'<option value="'+i+'">'+esc((n.nf?"NF "+n.nf+" · ":"")+n.contrato+" "+n.medicao+" · "+n.laudos+" laudos")+'</option>').join("") : "";
     el.innerHTML = '<div class="pr-sec">Demonstrativo por médico na nota</div><div class="band">'
-      + '<p class="meta" style="margin:0 0 8px">Mostra a participação de um médico numa nota fiscal já emitida: os laudos dele, o <b>valor faturado</b> desses laudos e a participação na nota, com a PJ que o contrata. Esta é a versão para enviar ao hospital. Ligue <b>Uso interno</b> para incluir o repasse que a TRX paga ao médico (régua da Producao_Params); essa versão não sai da TRX. Os impostos ficam com o escritório de contabilidade e não entram aqui.</p>'
+      + '<p class="meta" style="margin:0 0 8px">Mostra a participação de um médico numa nota fiscal já emitida: os laudos dele, o <b>valor faturado</b> desses laudos e a participação na nota, com a PJ que o contrata. Esta é a versão para enviar ao hospital. Em <b>Versão</b>, <b>Uso interno</b> inclui o repasse que a TRX paga ao médico (régua da Producao_Params) e <b>Fechamento de repasse</b> mostra só quanto cada médico recebe pelos laudos daquela nota, sem valor faturado nem participação. As duas versões internas não saem da TRX. Os impostos ficam com o escritório de contabilidade e não entram aqui.</p>'
       + (ns ? (ns.length
           ? '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end">'
             + '<label>Nota<br><select id="dm-nota">'+opNota+'</select></label>'
             + '<label>Médico<br><select id="dm-med"></select></label>'
-            + '<label style="display:flex;gap:6px;align-items:center;padding-bottom:6px"><input type="checkbox" id="dm-int"> Uso interno (mostra o repasse)</label>'
+            + '<label>Versão<br><select id="dm-ver"><option value="hosp">Para o hospital (valor faturado)</option><option value="int">Uso interno (faturado e repasse)</option><option value="rep">Fechamento de repasse (só o repasse)</option></select></label>'
             + '<button type="button" id="dm-gerar">Gerar o demonstrativo (PDF)</button><span class="meta" id="dm-msg"></span></div>'
           : '<p class="meta" style="margin:0">Nenhuma nota tem laudos guardados ainda. Suba a planilha da nota e use <b>Guardar os laudos desta nota</b>.</p>')
         : '<div style="display:flex;gap:10px;align-items:center"><button type="button" id="dm-abrir">Abrir as notas</button><span class="meta" id="dm-msg">Pede o apelido e o PIN do app de Edição.</span></div>')
@@ -3115,8 +3115,9 @@ const lRel = (function(){
       try{ const j = await posta({action:"demonstrativoMedico", q:{contrato:n.contrato, medicao:n.medicao, medico:quem==="*socios"?"*todos":quem}}, 23);
         // Resumo dos sócios (07/12/2026): o app devolve todos e a página fica só com os sócios.
         if(quem==="*socios" && j.resumo){ j.resumo = j.resumo.filter(r=>r.socio); j.filtro = "socios"; }
-        const interno = !!($("#dm-int")&&$("#dm-int").checked);
-        m.textContent = ""; imprimir(j.resumo ? docDemoResumo(j, interno) : docDemoMedico(j, interno)); }
+        const ver = $("#dm-ver") ? $("#dm-ver").value : "hosp", interno = ver!=="hosp";
+        // Fechamento de repasse (11/12/2026, pedido do Marcos): só o que cada médico recebe na nota.
+        m.textContent = ""; imprimir(ver==="rep" ? (j.resumo ? docRepResumo(j) : docRepMedico(j)) : j.resumo ? docDemoResumo(j, interno) : docDemoMedico(j, interno)); }
       catch(e){ m.textContent = String((e&&e.message)||e); }
       finally{ bt.disabled = false; }
     });
@@ -3209,6 +3210,81 @@ const lRel = (function(){
       + '<li>O demonstrativo individual de cada médico traz a relação dos laudos com o número de acesso. Dados de paciente não constam deste documento.</li></ul></div>'
       + (interno ? MARCA_INT : '')
       + assina(hoje()) + '</div>' + rodape("Demonstrativo por médico · "+(N.nf?"NFS-e "+N.nf:N.medicao)));
+  }
+
+  /* ---------- FECHAMENTO DE REPASSE POR MÉDICO NA NOTA (11/12/2026, pedido do Marcos) ----------
+     Mesma fonte do demonstrativo (app de Edição v23, régua da Producao_Params), mas só com o valor
+     que a TRX paga a cada médico pelos laudos daquela nota: sem valor faturado, sem participação e
+     sem o valor da nota. Documento interno. O médico recebe quando o tomador paga a nota. */
+  const MARCA_REP = '<div style="align-self:flex-start;border:1.5px solid #b3261e;color:#b3261e;border-radius:4px;padding:3px 10px;font-family:'+CS+';font-size:9px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase">Fechamento interno da TRX · não enviar ao hospital</div>';
+  const REP_TIT = "Fechamento de repasse";
+  const destaque = (rot, val, extras) => '<div style="background:'+NAVY+';background-image:'+GRAD+';border-radius:6px;padding:13px 22px;display:flex;align-items:center;gap:22px"><div style="flex-shrink:0">'
+      + kick(rot,CIANO,"9px","0.14em")
+      + '<div style="margin-top:2px;font-size:36px;font-weight:700;line-height:1;color:#fff;font-variant-numeric:tabular-nums">'+val+'</div></div>'
+      + '<div style="margin-left:auto;display:flex;gap:20px;text-align:right">'
+      + extras.map(x=>{const q=x.split("|");return '<div style="border-left:1px solid '+CIANO+';padding-left:16px;white-space:nowrap">'+kick(q[0],"#cfe1ee","9px","0.14em")+'<div style="margin-top:2px;font-size:18px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+esc(q[1])+'</div></div>';}).join("")
+      + '</div></div>';
+  const repLaudo = (M, l) => { const m = M.modalidades.find(x=>x.mod===l.mod) || {};
+    return (l.at && m.par!==null && m.par!==undefined) ? m.par/2 : (m.repasseUnit||0); };
+  const totLinha = (rot, vals) => '<tr style="background:'+NAVY+'"><td style="padding:5px 10px;font-weight:700;color:#fff">'+rot+'</td>'
+      + vals.map(v=>'<td style="padding:5px 10px;text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+v+'</td>').join("")+'</tr>';
+  function docRepMedico(j){
+    const N = j.nota, M = j.medico, sR = M.repasse===null;
+    const vinc = M.socio ? "Sócio da TRX Diagnóstico Digital" : "Médico parceiro, contratado por meio de pessoa jurídica";
+    const temAT = M.modalidades.some(m=>m.at && m.par!==null);
+    const tab = sR ? '<p style="margin:0;font-size:11px">A régua de repasse não tem a linha de uma das modalidades deste médico. Fale com o Marcos antes de usar este documento.</p>'
+      : '<table style="width:100%;border-collapse:collapse;font-size:11px">'+cab(thD("Modalidade")+thD("Laudos","right","70px")+thD("Repasse por laudo","right","130px")+(temAT?thD("Abdome total","right","130px"):"")+thD("Repasse","right","120px"))+'<tbody>'
+        + M.modalidades.map((m,i)=>'<tr style="'+(i%2?"background:"+TINTA:"")+'">'+tdD(esc(MOD_NOME[m.mod]||m.mod))+tdD(String(m.laudos),"right")+tdD(money(m.repasseUnit),"right")+(temAT?tdD(m.at&&m.par!==null?m.at+" × "+money(m.par/2):"—","right"):"")+tdD(money(m.repasse),"right",true)+'</tr>').join("")
+        + totLinha("Total", [String(M.laudos), ""].concat(temAT?[""]:[]).concat([money(M.repasse)])) + '</tbody></table>';
+    const lista = M.laudosLista || [], POR = 38, pags = [];
+    for(let i=0;i<lista.length;i+=POR) pags.push(lista.slice(i,i+POR));
+    const rod = rodape(REP_TIT+" · "+(N.nf?"NFS-e "+N.nf:N.medicao)+" · "+M.nome);
+    const p1 = pagina(faixa(REP_TIT, "Repasse ao médico na nota") + tirasNota(N)
+      + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:11px">'
+      + '<div style="display:grid;grid-template-columns:1.3fr 1fr;gap:22px"><div>'+sec("Médico")
+      + parDemo("Nome",M.nome)+parDemo("CRM",(M.crm||"—")+(M.uf?"/"+M.uf:""))+parDemo("Vínculo",vinc)
+      + (M.socio ? "" : parDemo("Pessoa jurídica",M.pj||"não informada")+parDemo("CNPJ",M.cnpj||"não informado"))+'</div>'
+      + '<div>'+sec("Nota fiscal")+parDemo("Prestador","TRX DIGNOSTICO DIGITAL LTDA")+parDemo("Tomador",N.tomador||"—")+parDemo("Nota",(N.nf?"NFS-e "+N.nf:"—")+(N.emissao?" de "+N.emissao:""))+'</div></div>'
+      + destaque("Repasse do médico nesta nota", sR?"—":money(M.repasse), ['Laudos|'+M.laudos])
+      + '<div>'+sec("Composição do repasse")+tab+'</div>'
+      + '<div>'+sec("Critério")+'<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
+      + '<li>Entram os laudos assinados pelo médico que compõem esta nota, cada um pelo repasse por laudo da régua da TRX para a modalidade'+(M.socio?'':', conforme o contrato de prestação de serviços com a pessoa jurídica dele')+'.</li>'
+      + (temAT ? '<li>O abdome total é faturado em dois pedidos e o repasse é pago pelo par: cada pedido vale metade.</li>' : '')
+      + '<li>O repasse desta nota é pago depois que o tomador paga a nota. Laudo de nota ainda não recebida espera o pagamento dela.</li>'
+      + (M.socio ? '<li>Para o sócio, este é o valor por laudo da régua. O resultado do mês, dividido pela UE, é apurado à parte no fechamento mensal.</li>' : '')
+      + '<li>A relação dos laudos, com o número de acesso, segue nas páginas seguintes. Dados de paciente não constam deste documento.</li></ul></div>'
+      + MARCA_REP + assina(hoje()) + '</div>' + rod);
+    const pl = sR ? [] : pags.map((ls_,k)=>pagina(faixa(REP_TIT, "Relação dos laudos") + tiras([["Médico",M.nome],["Nota fiscal",(N.nf?"NFS-e "+N.nf:"—")+" · "+N.contrato+" "+N.medicao],["Página",(k+2)+" de "+(pags.length+1)]])
+      + '<div style="flex-grow:1;padding:12px 48px 0">'
+      + '<table style="width:100%;border-collapse:collapse;font-size:10px">'+cab(thD("#","right","34px")+thD("Acesso","left","80px")+thD("Finalizado em","left","120px")+thD("Exame")+thD("Mod.","left","48px")+thD("Repasse","right","80px"))+'<tbody>'
+      + ls_.map((l,i)=>'<tr style="'+(i%2?"background:"+TINTA:"")+'">'+tdD(String(k*POR+i+1),"right")+tdD(esc(l.acesso))+tdD(esc(String(l.fim).slice(0,16)))+tdD(esc(l.exame)+(l.at?' <span style="color:'+TXT2+'">(meio par)</span>':''))+tdD(esc(MOD_ROT(l.mod)))+tdD(money(repLaudo(M,l)),"right")+'</tr>').join("")
+      + (k===pags.length-1 ? '<tr style="background:'+NAVY+'"><td colspan="5" style="padding:5px 10px;font-weight:700;color:#fff">Total · '+M.laudos+' laudos</td><td style="padding:5px 10px;text-align:right;font-weight:700;color:#fff;font-variant-numeric:tabular-nums">'+money(M.repasse)+'</td></tr>' : '')
+      + '</tbody></table></div>' + rod));
+    return p1 + pl.join("");
+  }
+  function docRepResumo(j){
+    const N = j.nota, R = j.resumo, parc = j.filtro==="parceiros", soc = j.filtro==="socios";
+    const GRUPO = parc ? "dos parceiros" : soc ? "dos sócios" : "dos médicos";
+    const falta = R.filter(r=>r.repasse===null);
+    const tot = {laudos:R.reduce((a,r)=>a+r.laudos,0), rep:R.reduce((a,r)=>a+(Number(r.repasse)||0),0)};
+    const comp = r => r.modalidades.map(m=>MOD_ROT(m.mod)+" "+m.laudos+(m.repasse===null?"":" · "+money(m.repasse))).join("<br>");
+    const linhas = R.map((r,i)=>'<tr style="'+(i%2?"background:"+TINTA:"")+'">'
+      + tdD(esc(r.nome)+'<div style="font-size:9px;color:'+TXT2+'">CRM '+esc((r.crm||"—")+(r.uf?"/"+r.uf:""))+(r.socio?" · sócio":(r.pj?" · "+esc(r.pj)+(r.cnpj?" · "+esc(r.cnpj):""):""))+'</div>')
+      + tdD(String(r.laudos),"right") + tdD('<span style="font-size:9.5px">'+comp(r)+'</span>',"right")
+      + tdD(r.repasse===null?"—":money(r.repasse),"right",true) + '</tr>').join("");
+    return pagina(faixa(REP_TIT, parc ? "Repasse dos médicos parceiros na nota" : soc ? "Repasse dos sócios na nota" : "Repasse dos médicos na nota") + tirasNota(N)
+      + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:11px">'
+      + destaque("Repasse "+GRUPO+" nesta nota", money(tot.rep), [(soc?'Sócios|':'Médicos|')+R.length,'Laudos|'+tot.laudos])
+      + '<div>'+sec(parc?"Repasse por médico parceiro":soc?"Repasse por sócio":"Repasse por médico")
+      + '<table style="width:100%;border-collapse:collapse;font-size:10.5px">'+cab(thD("Médico")+thD("Laudos","right","60px")+thD("Por modalidade","right","170px")+thD("Repasse","right","110px"))
+      + '<tbody>'+linhas+totLinha("Total"+(parc||soc?" "+GRUPO:""), [String(tot.laudos), "", money(tot.rep)])+'</tbody></table></div>'
+      + (falta.length ? '<p style="margin:0;font-size:11px;color:#b3261e">A régua de repasse não tem a linha de uma das modalidades de '+esc(falta.map(r=>r.nome).join(", "))+'. O total acima não inclui esse repasse. Fale com o Marcos antes de pagar.</p>' : '')
+      + '<div>'+sec("Critério")+'<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
+      + '<li>Repasse é o valor que a TRX paga a cada médico pelos laudos dele nesta nota, pela régua de repasse por modalidade. O abdome total é pago pelo par: cada pedido vale metade.</li>'
+      + '<li>O repasse desta nota é pago depois que o tomador paga a nota. Laudo de nota ainda não recebida espera o pagamento dela.</li>'
+      + (parc ? '' : '<li>Para os sócios, este é o valor por laudo da régua. O resultado do mês, dividido pela UE, é apurado à parte no fechamento mensal.</li>')
+      + '<li>O fechamento individual de cada médico traz a relação dos laudos com o número de acesso e o repasse de cada um. Dados de paciente não constam deste documento.</li></ul></div>'
+      + MARCA_REP + assina(hoje()) + '</div>' + rodape(REP_TIT+" · "+(N.nf?"NFS-e "+N.nf:N.medicao)));
   }
 
   function render(){ if(!corpo.innerHTML.trim()) tela(); if(!box().innerHTML.trim()) demoTela(); }
