@@ -1094,7 +1094,12 @@ def producao_socios(path):
                       "meta_ue": meta_ue,
                       "meta_pl": meta_pl, "sla": sla, "pena": PENA_NAO_COBERTO},
             "fonte": {"id": LICIT_SHEET, "gid": PROD_GID, "params_gid": PARAMS_GID,
-                      "escala_gid": ESCALA_GID}}
+                      "escala_gid": ESCALA_GID},
+            # Dados bancarios do fechamento para nota fiscal (Marcos, 12/12/2026): contas moram na
+            # planilha, nas chaves prestador_* da Producao_Params, e nao no codigo publico.
+            "prestador": {k: txt(par.get("prestador_" + k)).strip()
+                          for k in ("banco", "agencia", "conta", "favorecido")
+                          if txt(par.get("prestador_" + k)).strip()}}
 
 
 def fluxo(path, dados, tarefas_path):
