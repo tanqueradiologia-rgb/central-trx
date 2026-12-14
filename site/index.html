@@ -2370,6 +2370,64 @@ const lRel = (function(){
     if(s==="pe"||s.indexOf("pe ")===0) return "pé";
     return String(desc||"").trim() || "sem descrição";
   }
+
+  /* ABDOME TOTAL PELO PAR (14/12/2026, regras do Marcos). O repasse do abdome total é do par
+     (régua repasse_abdome_total_<MOD>) e cada linha do par vale metade. Conta como par:
+     (1) duas linhas com a descrição "abdome total" do mesmo paciente, mesmo laudadas por médicos
+         diferentes (o hospital abre dois pedidos por exame);
+     (2) abdome superior mais abdome inferior do mesmo paciente laudados pelo MESMO médico.
+     Não conta: linha de abdome total sem par no arquivo (repasse cheio) e superior mais inferior
+     laudados por médicos diferentes (repasse cheio para cada um). A marcação olha o arquivo
+     inteiro, para o par não se perder na virada do mês, e é a mesma no lançamento da produção,
+     nos laudos guardados da nota e no demonstrativo. Linha sem paciente segue a descrição. */
+  function marcaAT(linhas){
+    const col = n => colDe(linhas,n);
+    const cDesc=col("Descrição do exame"), cFim=col("Finalizados em"), cResp=col("Responsável"), cInst=col("Instituição"), cMod=col("Modalidade");
+    const cPac=col("Id do paciente"), cNome=col("Nome do paciente");
+    const cAc = Object.keys(linhas[0]||{}).find(x=>sem(x).indexOf("acesso")>=0) || "Número de acesso";
+    const set = new Set(), pares = [], soltos = [], divididos = [], pac = {};
+    linhas.forEach(r=>{
+      const fim = String(r[cFim]||"").trim(); if(!fim) return;
+      const g = grupo(r[cDesc]), tipo = g==="Abdome total" ? "T" : g==="Abdome superior" ? "S" : g==="abdome inferior" ? "I" : "";
+      if(!tipo) return;
+      const p = sem(r[cPac]) || sem(r[cNome]);
+      if(!p){ if(tipo==="T") set.add(r); return; }
+      const sig = contratoDe(r[cInst]).sigla, md = modDe(r[cMod], r[cDesc]), k = sig+"|"+md+"|"+p;
+      (pac[k] = pac[k] || []).push({r:r, tipo:tipo, sigla:sig, mod:md, med:String(r[cResp]||"").trim(), acesso:String(r[cAc]||"").trim(), fim:fim, exame:String(r[cDesc]||"").trim()});
+    });
+    const porFim = (a,b) => { const x=ordem(a.fim.slice(0,10))+a.fim.slice(10), y=ordem(b.fim.slice(0,10))+b.fim.slice(10); return x<y?-1:x>y?1:0; };
+    Object.keys(pac).forEach(k=>{
+      const L = pac[k].sort(porFim), T = L.filter(x=>x.tipo==="T");
+      if(T.length>=2){ T.forEach(x=>set.add(x.r)); pares.push({regra:"total", itens:T}); }
+      else if(T.length===1) soltos.push(T[0]);
+      const meds = {}; let sobS = [], sobI = [];
+      L.forEach(x=>{ if(x.tipo==="T") return; (meds[sem(x.med)] = meds[sem(x.med)] || {S:[],I:[]})[x.tipo].push(x); });
+      Object.keys(meds).forEach(m=>{ const S=meds[m].S, I=meds[m].I, n=Math.min(S.length,I.length);
+        for(let i=0;i<n;i++){ set.add(S[i].r); set.add(I[i].r); pares.push({regra:"supinf", itens:[S[i],I[i]]}); }
+        sobS = sobS.concat(S.slice(n)); sobI = sobI.concat(I.slice(n)); });
+      if(sobS.length && sobI.length) divididos.push({itens:sobS.concat(sobI).sort(porFim)});
+    });
+    return {set:set, pares:pares, soltos:soltos, divididos:divididos};
+  }
+  const AT_CACHE = new WeakMap();
+  function atInfo(linhas){ let a = AT_CACHE.get(linhas); if(!a){ a = marcaAT(linhas); AT_CACHE.set(linhas, a); } return a; }
+  /* O que a marcação achou no hospital da tela, para a Carla conferir antes de lançar ou guardar.
+     Só número de acesso e médico; dado de paciente não aparece. */
+  function confereAT(sig){
+    if(!LINHAS) return "";
+    const A = atInfo(LINHAS), doH = x => x.itens[0].sigla===sig;
+    const P1 = A.pares.filter(x=>x.regra==="total" && doH(x)), P2 = A.pares.filter(x=>x.regra==="supinf" && doH(x));
+    const S = A.soltos.filter(x=>x.sigla===sig), Dv = A.divididos.filter(doH);
+    if(!P1.length && !P2.length && !S.length && !Dv.length) return "";
+    const it = x => esc(x.acesso)+" ("+esc(MOD_ROT(x.mod))+", "+esc(x.med)+", "+esc(x.fim.slice(0,10))+")";
+    const lista = (arr, f) => '<ul style="margin:4px 0 0;padding-left:18px">'+arr.map(x=>'<li>'+f(x)+'</li>').join("")+'</ul>';
+    return '<div class="meta" style="margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line)"><b>Conferência do abdome total no '+esc(sig)+'</b> (feita sozinha, no arquivo inteiro; vale para o lançamento da produção, para os laudos guardados da nota e para o demonstrativo)'
+      + '<div style="margin-top:6px">Pares com a descrição abdome total, meio par por linha: <b>'+P1.length+'</b></div>'
+      + '<div style="margin-top:6px">Pares de abdome superior mais inferior do mesmo médico, meio par por linha: <b>'+P2.length+'</b>'+(P2.length?lista(P2, x=>x.itens.map(it).join(" e ")):"")+'</div>'
+      + (S.length ? '<div style="margin-top:6px;color:var(--warn)"><b>Atenção:</b> abdome total sem par no arquivo, sai pelo repasse cheio: <b>'+S.length+'</b>'+lista(S, it)+'</div>' : "")
+      + (Dv.length ? '<div style="margin-top:6px">Abdome superior e inferior do mesmo paciente com médicos diferentes, repasse cheio para cada um: <b>'+Dv.length+'</b>'+lista(Dv, x=>x.itens.map(it).join(" e "))+'</div>' : "")
+      + '</div>';
+  }
   const ordem = d => d.slice(6,10)+d.slice(3,5)+d.slice(0,2);
 
   function contratoDe(inst){
@@ -2449,6 +2507,8 @@ const lRel = (function(){
     const cDesc = col("Descrição do exame"), cFim = col("Finalizados em"), cResp = col("Responsável");
     const cMod = col("Modalidade"), cInst = col("Instituição"), cSit = col("Situação");
     const cnt = {}, dias = {}, med = {}, medAt = {}; let total = 0, mods = {}, inst = {}, coron = 0;
+    // 14/12/2026: o par de abdome total é procurado no arquivo inteiro, não só no recorte do mês.
+    const AT = atInfo(LINHAS && linhas.length && LINHAS.indexOf(linhas[0])>=0 ? LINHAS : linhas);
     linhas.forEach(r=>{
       const fim = String(r[cFim]||"").trim(); if(!fim) return;
       if(sel && (contratoDe(r[cInst]).sigla!==sel.sigla || modDe(r[cMod], r[cDesc])!==sel.mod)) return;
@@ -2459,8 +2519,9 @@ const lRel = (function(){
       const d = fim.slice(0,10); dias[d] = (dias[d]||0)+1;
       const m = String(r[cResp]||"").trim(); if(m) med[m] = (med[m]||0)+1;
       // 30/11/2026 (regra do Marcos): abdome total tem repasse próprio pelo par. O hospital abre dois
-      // pedidos, então cada linha de abdome total vale meio par; a conta é feita no app, pela régua.
-      if(m && grupo(r[cDesc])==="Abdome total") medAt[m] = (medAt[m]||0)+1;
+      // pedidos, então cada linha do par vale meio par; a conta é feita no app, pela régua.
+      // 14/12/2026: quem diz o que é par é a marcaAT (acima), não mais só a descrição do exame.
+      if(m && AT.set.has(r)) medAt[m] = (medAt[m]||0)+1;
       const mo = String(r[cMod]||"").trim(); if(mo) mods[mo]=(mods[mo]||0)+1;
       const it = String(r[cInst]||"").trim(); if(it) inst[it]=(inst[it]||0)+1;
     });
@@ -2871,6 +2932,7 @@ const lRel = (function(){
       + '<label>até (inclusive)<br><input id="rl-nlate" style="width:120px" placeholder="DD/MM/AAAA"></label>'
       + '<button type="button" id="rl-nlgravar">Guardar os laudos desta nota para o demonstrativo</button><span class="meta" id="rl-nlmsg"></span></div>'
       + '<p class="meta" style="margin:6px 0 0">Depois que a nota sair, guarde aqui a lista de laudos dela (todas as modalidades do '+esc(sig)+', pela data de finalização, um exame finalizado duas vezes conta uma vez). Ela alimenta o <b>Demonstrativo por médico na nota</b>, logo abaixo. Guardar de novo a mesma medição substitui a lista. Os números da nota (bruto, retenções, líquido) vão à mão na aba Notas_Fiscais da planilha de cobrança.</p>'
+      + confereAT(sig)
       + '<p class="meta" style="margin:8px 0 0">Use depois de enviar o fechamento ao hospital: grava os laudos de cada modalidade e a data do relatório na linha da medição (aba '+esc(sig==="HRVJ"?"Medicoes":"Medicoes_"+sig)+'), e a cobrança passa a acompanhar a nota e o pagamento. O desconto do que já está nas medições anteriores é feito sozinho na gravação, e a planilha recebe só os laudos do período.</p>'
       + '</div>'
       + '<div class="pr-sec">Entregas já emitidas</div>'
@@ -3070,7 +3132,7 @@ const lRel = (function(){
     const preco = md => { if(precos[md]===undefined){ const g = GRUPOS.find(x=>x.sigla===sig && x.mod===md);
       const kp = "trx-rel-preco"+(g && g.chave!==LEGADO ? "-"+g.chave : "");
       precos[md] = parseFloat(String(ls(kp)||PRECO_MOD[md]||"0").replace(",","."))||0; } return precos[md]; };
-    const out = [];
+    const out = [], AT = atInfo(LINHAS);
     LINHAS.forEach(r=>{
       const fim = String(r[cFim]||"").trim(); if(!fim) return;
       if(contratoDe(r[cInst]).sigla!==sig) return;
@@ -3078,7 +3140,7 @@ const lRel = (function(){
       const md = modDe(r[cMod], r[cDesc]), v = preco(md);
       if(!(v>0)) throw new Error("Falta o valor por laudo de "+MOD_ROT(md)+". Escolha o conjunto "+sig+" · "+MOD_ROT(md)+" lá em cima e preencha o valor.");
       out.push({acesso:String(r[cAc]||"").trim(), fim:fim, exame:String(r[cDesc]||"").trim(), mod:md, medico:String(r[cResp]||"").trim(),
-        crm:cCrm?String(r[cCrm]||"").trim():"", uf:cUf?String(r[cUf]||"").trim():"", at:grupo(r[cDesc])==="Abdome total", valor:v});
+        crm:cCrm?String(r[cCrm]||"").trim():"", uf:cUf?String(r[cUf]||"").trim():"", at:AT.set.has(r), valor:v});
     });
     return out;
   }
