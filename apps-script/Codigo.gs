@@ -1,5 +1,8 @@
 /**
- * Central TRX · Edição — v28 (14/12/2026): fechamento mensal de 15 a 14, sem pacote nem bolsão (regra do
+ * Central TRX · Edição — v29 (14/12/2026): teto da AF. Cada pagamento sai da AF correta (Marcos): a medição
+ *   de um pacote ou bolsão para de contar no teto de laudos dele (linhas pacote da Producao_Params, que a
+ *   página manda); o que passa do teto fica fora da nota e a tela avisa que falta a AF nova.
+ *   v28 (14/12/2026): fechamento mensal de 15 a 14, sem pacote nem bolsão (regra do
  *   Marcos). medicaoAuto conta os laudos pelo período de cada medição sem nota, seja qual for a letra;
  *   não usa mais o acumulado menos as anteriores.
  *   v27 (14/12/2026): fechamento automático. Regra do Marcos (14/12/2026): a
@@ -239,7 +242,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 28 };
+    else if (p.action === 'versao') out = { versao: 29 };
     else if (p.action === 'medicaoAuto') out = medicaoAuto(p.cred, p.m);
     else if (p.action === 'notasSincronizar') out = notasSincronizar(p.cred, p.d);
     else if (p.action === 'notaDados') out = notaDados(p.cred, p.n);
@@ -1458,7 +1461,7 @@ function medicaoAuto(cred, m) {
   ls.forEach(function (l) {
     const ac = String(l.acesso || '').trim().slice(0, 30), dia = dataBr_(String(l.fim || '').trim().slice(0, 10)), k = mod_(l.mod);
     if (!ac || !dia || !MED_COL[k] || vistos[ac + '|' + k]) return;
-    vistos[ac + '|' + k] = 1; linhas.push({ acesso: ac, dia: dia, mod: k });
+    vistos[ac + '|' + k] = 1; linhas.push({ acesso: ac, dia: dia, mod: k, ord: dia + String(l.fim || '').trim().slice(10, 25) });
   });
   if (!linhas.length) return { nada: true, motivo: 'O arquivo não tem laudo do ' + contrato + ' com data de assinatura.' };
   const lock = LockService.getScriptLock();
@@ -1470,8 +1473,13 @@ function medicaoAuto(cred, m) {
     const nl = ss.getSheetByName(ABA_NL);
     if (nl && nl.getLastRow() > 1) nl.getRange(2, 1, nl.getLastRow() - 1, 4).getDisplayValues().forEach(function (r) {
       if (String(r[0]).trim().toUpperCase() === contrato) dono[String(r[3]).trim()] = String(r[1]).trim().toUpperCase(); });
-    const plano = medicaoPorPeriodo_(M.meds, dono, linhas);
-    if (!plano.length) return { nada: true, motivo: 'Nenhum laudo do arquivo cai em medição do ' + contrato + ' ainda sem nota. Confira as datas na aba ' + abaMedicoes_(contrato) + '.' };
+    // tetos: {LETRA: {MOD: quantidade}} das linhas pacote da regua (a pagina manda); so numeros
+    const tetos = {};
+    Object.keys(m.tetos || {}).forEach(function (L) { const o = m.tetos[L] || {}, t = {}; Object.keys(o).forEach(function (k) { const n = parseInt(o[k], 10); if (n > 0 && MED_COL[mod_(k)]) t[mod_(k)] = n; });
+      if (/^[A-Za-z]$/.test(L) && Object.keys(t).length) tetos[L.toUpperCase()] = t; });
+    const plano = medicaoPorPeriodo_(M.meds, dono, linhas, tetos);
+    const fora = plano.fora || {};
+    if (!plano.length) return { nada: true, fora: fora, motivo: 'Nenhum laudo do arquivo cai em medição do ' + contrato + ' ainda sem nota. Confira as datas na aba ' + abaMedicoes_(contrato) + '.' };
     const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm'), quem = eu.nome || eu.email;
     plano.forEach(function (p) {
       if (p.estado !== 'gravar') return;
@@ -1486,23 +1494,38 @@ function medicaoAuto(cred, m) {
         + Object.keys(p.q).map(function (k) { return p.q[k] + ' de ' + k + (p.antes[k] && String(p.antes[k]) !== String(p.q[k]) ? ' (antes: ' + p.antes[k] + ')' : ''); }).join('; ')
         + (enviado ? ', relatório de ' + enviado : '') + '.').replace(/^ \| /, ''));
     });
-    return { contrato: contrato, aba: abaMedicoes_(contrato), medicoes: plano.map(function (p) { return { numero: p.numero, estado: p.estado, laudos: p.q, antes: p.antes, motivo: p.motivo || '' }; }) };
+    return { contrato: contrato, aba: abaMedicoes_(contrato), fora: fora, medicoes: plano.map(function (p) { return { numero: p.numero, estado: p.estado, laudos: p.q, antes: p.antes, motivo: p.motivo || '' }; }) };
   } finally { lock.releaseLock(); }
 }
 
 /** Decide, sem tocar em planilha, quantos laudos cada medicao sem nota recebe pelo periodo dela.
  *  meds: medicoes na ordem da aba ({numero, linha, ini, fim, q, nf}); dono: {acesso: NUMERO} dos
  *  laudos ja guardados; linhas: laudos do arquivo ({acesso, mod, dia}). */
-function medicaoPorPeriodo_(meds, dono, linhas) {
+function medicaoPorPeriodo_(meds, dono, linhas, tetos) {
+  tetos = tetos || {};
+  // o que ja esta em medicao com nota da mesma letra gasta o teto da AF
+  const gasto = {}, fora = {};
+  meds.forEach(function (x) { if (!x.nf) return; const t = tetos[x.parte]; if (!t) return; Object.keys(t).forEach(function (k) { gasto[x.parte + k] = (gasto[x.parte + k] || 0) + (x.q[k] || 0); }); });
+  linhas = linhas.slice().sort(function (a, b) { const p = a.ord || a.dia, q2 = b.ord || b.dia; return p < q2 ? -1 : p > q2 ? 1 : 0; });
   const comNota = {}; meds.forEach(function (x) { if (x.nf) comNota[x.numero] = 1; });
   let primeiro = ''; linhas.forEach(function (l) { if (!primeiro || l.dia < primeiro) primeiro = l.dia; });
   const out = [];
   meds.forEach(function (x) {
     if (x.nf || !x.ini || !x.fim) return;
-    const q = {};
+    const q = {}, fixo = {};
+    const dela = function (l) { return !(l.dia < x.ini || l.dia > x.fim) && !(dono[l.acesso] && dono[l.acesso] !== x.numero && comNota[dono[l.acesso]]); };
+    // arquivo que traz menos do que a aba ja tem (parcial): a medicao fica como esta e gasta do teto o que a aba diz
+    if (tetos[x.parte]) Object.keys(tetos[x.parte]).forEach(function (k) {
+      const c = linhas.filter(function (l) { return l.mod === k && dela(l); }).length;
+      if (c < (x.q[k] || 0)) { fixo[k] = 1; gasto[x.parte + k] = (gasto[x.parte + k] || 0) + x.q[k]; }
+    });
     linhas.forEach(function (l) {
-      if (l.dia < x.ini || l.dia > x.fim) return;
-      if (dono[l.acesso] && dono[l.acesso] !== x.numero && comNota[dono[l.acesso]]) return;
+      if (!dela(l)) return;
+      const t = tetos[x.parte] && tetos[x.parte][l.mod];
+      if (t && !fixo[l.mod]) {
+        if ((gasto[x.parte + l.mod] || 0) >= t) { const f = fora[l.mod] = fora[l.mod] || { n: 0, desde: l.dia, teto: t, parte: x.parte }; f.n++; return; }
+        gasto[x.parte + l.mod] = (gasto[x.parte + l.mod] || 0) + 1;
+      }
       q[l.mod] = (q[l.mod] || 0) + 1;
     });
     const mods = Object.keys(q);
@@ -1518,6 +1541,7 @@ function medicaoPorPeriodo_(meds, dono, linhas) {
     else p.estado = 'gravar';
     out.push(p);
   });
+  out.fora = fora;
   return out;
 }
 
