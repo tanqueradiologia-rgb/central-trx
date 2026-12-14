@@ -3049,8 +3049,8 @@ const lRel = (function(){
     const s0 = SEL, d0 = D, em = hoje();
     tela();
     try{
-      try{ await confereApp(28); }
-      catch(e){ diz("erro", "A gravação automática precisa do app de Edição v28, que ainda não foi implantado. Nada foi gravado sozinho; os botões abaixo seguem funcionando."); return; }
+      try{ await confereApp(29); }
+      catch(e){ diz("erro", "A gravação automática precisa do app de Edição v29, que ainda não foi implantado. Nada foi gravado sozinho; os botões abaixo seguem funcionando."); return; }
       const sigs = []; GRUPOS.forEach(g=>{ if(sigs.indexOf(g.sigla)<0) sigs.push(g.sigla); });
       for(const sig of sigs){
         const gs = GRUPOS.filter(g=>g.sigla===sig);
@@ -3080,7 +3080,10 @@ const lRel = (function(){
         // 3. medição aberta do hospital
         try{
           const todas = laudosDaNota(sig, "01/01/2000", "31/12/2099").map(l=>({acesso:l.acesso, mod:l.mod, fim:l.fim}));
-          const j = await posta({action:"medicaoAuto", m:{contrato:sig, linhas:todas, enviadoEm:em}}, 28);
+          // teto de laudos de cada AF (linhas pacote da régua): a medição do bolsão para de contar nele
+          const tetos = {}; gs.forEach(g=>{ const p = pacoteDe(g.chave); if(p && p.parte && p.qtd){ (tetos[p.parte] = tetos[p.parte] || {})[g.mod] = p.qtd; } });
+          const j = await posta({action:"medicaoAuto", m:{contrato:sig, linhas:todas, enviadoEm:em, tetos:tetos}}, 29);
+          Object.keys(j.fora||{}).forEach(k=>{ const f = j.fora[k]; diz("aviso", "O bolsão de "+f.teto+" "+MOD_ROT(k)+" do "+sig+" se esgotou. "+f.n+" laudos assinados a partir de "+brIso(f.desde)+" passam do teto e ficam fora da nota desta AF até a AF nova ser aberta. Avise o Marcos."); });
           const txt = q => Object.keys(q||{}).filter(k=>q[k]>0).map(k=>q[k]+" de "+MOD_ROT(k)).join(", ");
           if(j.nada) diz("info", "Medição do "+sig+": "+j.motivo);
           else (j.medicoes||[]).forEach(x=>{
