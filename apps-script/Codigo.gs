@@ -1,5 +1,8 @@
 /**
- * Central TRX · Edição — v27 (14/12/2026): fechamento automático. Regra do Marcos (14/12/2026): a
+ * Central TRX · Edição — v28 (14/12/2026): fechamento mensal de 15 a 14, sem pacote nem bolsão (regra do
+ *   Marcos). medicaoAuto conta os laudos pelo período de cada medição sem nota, seja qual for a letra;
+ *   não usa mais o acumulado menos as anteriores.
+ *   v27 (14/12/2026): fechamento automático. Regra do Marcos (14/12/2026): a
  *   Carla só sobe a planilha; nada depende de correção à mão. Três ações novas, usadas pela aba
  *   Relatórios logo depois de ler o arquivo: medicaoAuto (escolhe sozinha a medição aberta da Parte
  *   e grava os laudos por período), notasSincronizar (guarda os laudos de cada medição na
@@ -236,7 +239,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 27 };
+    else if (p.action === 'versao') out = { versao: 28 };
     else if (p.action === 'medicaoAuto') out = medicaoAuto(p.cred, p.m);
     else if (p.action === 'notasSincronizar') out = notasSincronizar(p.cred, p.d);
     else if (p.action === 'notaDados') out = notaDados(p.cred, p.n);
@@ -1436,30 +1439,86 @@ function medicoesDe_(ss, contrato) {
   return { sh: sh, meds: out };
 }
 
-/** Medicao automatica: a pagina manda os laudos por dia de cada modalidade e a Parte do contrato.
- *  Entram so os dias a partir do inicio da Parte (o arquivo pode trazer o pacote anterior) e a
- *  medicao escolhida e a primeira da Parte ainda sem numero de nota. m = {contrato, parte, porDia, enviadoEm} */
+/** Medicao automatica por periodo (v28, 14/12/2026). Regra do Marcos: todo dia 15 fecham os exames
+ *  dos dois hospitais, do dia 15 do mes anterior ao dia 14 do mes vigente, sem separar por pacote
+ *  ou bolsao. Cada medicao ainda sem nota recebe os laudos assinados dentro do periodo dela (colunas
+ *  D e E da aba), seja qual for a letra da medicao. Exame ja guardado em outra medicao com nota nao
+ *  conta de novo (retificacao assinada depois). Arquivo que comeca depois do inicio do periodo nunca
+ *  baixa o numero que ja esta na aba. m = {contrato, linhas: [{acesso, mod, fim}], enviadoEm} */
 function medicaoAuto(cred, m) {
-  lancador_(cred);
+  const eu = lancador_(cred);
   m = m || {};
   const contrato = String(m.contrato || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const parte = String(m.parte || '').trim().toUpperCase().charAt(0);
-  if (!contrato || !parte) throw new Error('Diga o hospital e a Parte da medicao.');
-  const M = medicoesDe_(SpreadsheetApp.openById(FATUR_ID), contrato).meds.filter(function (x) { return x.parte === parte; });
-  if (!M.length) return { nada: true, motivo: 'A aba de medições do ' + contrato + ' não tem medição da Parte ' + parte + '.' };
-  const ini = M[0].ini;
-  if (!ini) return { nada: true, motivo: 'A Parte ' + parte + ' do ' + contrato + ' ainda não tem data de início.' };
-  const aberta = M.filter(function (x) { return !x.nf; })[0];
-  if (!aberta) return { nada: true, motivo: 'Todas as medições da Parte ' + parte + ' do ' + contrato + ' já têm nota.' };
-  const laudos = {}, porDia = {};
-  Object.keys(m.porDia || {}).forEach(function (k) {
-    const K = String(k).toUpperCase(), o = m.porDia[k] || {}, d = {};
-    let soma = 0;
-    Object.keys(o).forEach(function (dia) { const n = parseInt(o[dia], 10), iso = dataBr_(dia); if (iso && iso >= ini && n > 0) { d[dia] = n; soma += n; } });
-    if (soma > 0 && MED_COL[K]) { laudos[K] = soma; porDia[K] = d; }
+  const enviado = String(m.enviadoEm || '').trim();
+  if (!contrato) throw new Error('Diga o hospital da medicao.');
+  if (enviado && !dataBr_(enviado)) throw new Error('Data do relatorio invalida (use DD/MM/AAAA).');
+  const ls = Array.isArray(m.linhas) ? m.linhas : [];
+  if (ls.length > 20000) throw new Error('Laudos demais em um arquivo.');
+  const vistos = {}, linhas = [];
+  ls.forEach(function (l) {
+    const ac = String(l.acesso || '').trim().slice(0, 30), dia = dataBr_(String(l.fim || '').trim().slice(0, 10)), k = mod_(l.mod);
+    if (!ac || !dia || !MED_COL[k] || vistos[ac + '|' + k]) return;
+    vistos[ac + '|' + k] = 1; linhas.push({ acesso: ac, dia: dia, mod: k });
   });
-  if (!Object.keys(laudos).length) return { nada: true, motivo: 'O arquivo não tem laudo do ' + contrato + ' a partir de ' + fimAnterior_(ini) + ', início da medição em curso.' };
-  return medicaoGravar(cred, { numero: aberta.numero, contrato: contrato, laudos: laudos, porDia: porDia, enviadoEm: m.enviadoEm, acumulado: true, auto: true });
+  if (!linhas.length) return { nada: true, motivo: 'O arquivo não tem laudo do ' + contrato + ' com data de assinatura.' };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('A planilha esta ocupada. Tente de novo em alguns segundos.');
+  try {
+    const ss = SpreadsheetApp.openById(FATUR_ID);
+    const M = medicoesDe_(ss, contrato), sh = M.sh;
+    const dono = {};
+    const nl = ss.getSheetByName(ABA_NL);
+    if (nl && nl.getLastRow() > 1) nl.getRange(2, 1, nl.getLastRow() - 1, 4).getDisplayValues().forEach(function (r) {
+      if (String(r[0]).trim().toUpperCase() === contrato) dono[String(r[3]).trim()] = String(r[1]).trim().toUpperCase(); });
+    const plano = medicaoPorPeriodo_(M.meds, dono, linhas);
+    if (!plano.length) return { nada: true, motivo: 'Nenhum laudo do arquivo cai em medição do ' + contrato + ' ainda sem nota. Confira as datas na aba ' + abaMedicoes_(contrato) + '.' };
+    const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm'), quem = eu.nome || eu.email;
+    plano.forEach(function (p) {
+      if (p.estado !== 'gravar') return;
+      if (p.q.ACOR && sh.getLastColumn() < MED_COL.ACOR) throw new Error('A aba ' + abaMedicoes_(contrato) + ' nao tem a coluna de coronaria (U). Nada foi gravado.');
+    });
+    plano.forEach(function (p) {
+      if (p.estado !== 'gravar') return;
+      Object.keys(p.q).forEach(function (k) { sh.getRange(p.linha, MED_COL[k]).setValue(p.q[k]); });
+      if (enviado) sh.getRange(p.linha, MED_C.enviado).setValue(enviado);
+      const o = sh.getRange(p.linha, 20);
+      o.setValue((String(o.getValue() || '') + ' | ' + agora + ': ' + quem + ' gravou pela aba Relatórios, pelo período de ' + fimAnterior_(p.ini) + ' a ' + fimAnterior_(p.fim) + ', '
+        + Object.keys(p.q).map(function (k) { return p.q[k] + ' de ' + k + (p.antes[k] && String(p.antes[k]) !== String(p.q[k]) ? ' (antes: ' + p.antes[k] + ')' : ''); }).join('; ')
+        + (enviado ? ', relatório de ' + enviado : '') + '.').replace(/^ \| /, ''));
+    });
+    return { contrato: contrato, aba: abaMedicoes_(contrato), medicoes: plano.map(function (p) { return { numero: p.numero, estado: p.estado, laudos: p.q, antes: p.antes, motivo: p.motivo || '' }; }) };
+  } finally { lock.releaseLock(); }
+}
+
+/** Decide, sem tocar em planilha, quantos laudos cada medicao sem nota recebe pelo periodo dela.
+ *  meds: medicoes na ordem da aba ({numero, linha, ini, fim, q, nf}); dono: {acesso: NUMERO} dos
+ *  laudos ja guardados; linhas: laudos do arquivo ({acesso, mod, dia}). */
+function medicaoPorPeriodo_(meds, dono, linhas) {
+  const comNota = {}; meds.forEach(function (x) { if (x.nf) comNota[x.numero] = 1; });
+  let primeiro = ''; linhas.forEach(function (l) { if (!primeiro || l.dia < primeiro) primeiro = l.dia; });
+  const out = [];
+  meds.forEach(function (x) {
+    if (x.nf || !x.ini || !x.fim) return;
+    const q = {};
+    linhas.forEach(function (l) {
+      if (l.dia < x.ini || l.dia > x.fim) return;
+      if (dono[l.acesso] && dono[l.acesso] !== x.numero && comNota[dono[l.acesso]]) return;
+      q[l.mod] = (q[l.mod] || 0) + 1;
+    });
+    const mods = Object.keys(q);
+    if (!mods.length) return;
+    const antes = {}; mods.forEach(function (k) { antes[k] = x.q[k] || 0; });
+    Object.keys(x.q).forEach(function (k) { if (!q[k]) antes[k] = x.q[k]; });
+    const p = { numero: x.numero, linha: x.linha, ini: x.ini, fim: x.fim, q: q, antes: antes };
+    const menor = Object.keys(antes).some(function (k) { return (q[k] || 0) < antes[k]; });
+    const igual = Object.keys(antes).every(function (k) { return (q[k] || 0) === antes[k]; });
+    if (igual) p.estado = 'igual';
+    else if (menor && primeiro > x.ini) { p.estado = 'mantida'; p.motivo = 'O arquivo começa em ' + fimAnterior_(primeiro) + ', depois do início do período (' + fimAnterior_(x.ini) + '), e traz menos laudos do que a aba já tem. Ficou o que estava.'; }
+    else if (menor) { p.estado = 'mantida'; p.motivo = 'O arquivo traz menos laudos do que a aba já tem nesta medição (' + Object.keys(antes).map(function (k) { return (q[k] || 0) + ' de ' + antes[k] + ' de ' + k; }).join('; ') + '). Ficou o que estava; confira o arquivo.'; }
+    else p.estado = 'gravar';
+    out.push(p);
+  });
+  return out;
 }
 
 /** Decide, sem tocar em planilha, que laudos do arquivo vao para cada medicao.
