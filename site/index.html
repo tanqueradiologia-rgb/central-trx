@@ -2295,6 +2295,7 @@ const lRel = (function(){
   const NOMEADAS = ["Pelve feminina","Crânio e encéfalo","Abdome superior","Pelve masculina","Abdome total",
                     "Coluna lombar","Joelho direito","Coluna cervical","Joelho esquerdo","Colangiorressonância"];
   let D = null, carregando = false;
+  let AUTO = null, autoRodando = false;   // fechamento automático (14/12/2026), mais abaixo
   /* POR HOSPITAL (20/11/2026). A planilha de apuração traz as colunas Instituição e Modalidade.
      Cada par hospital + modalidade tem relatório, banco de entregas e produção próprios. A RM do
      HRVJ segue como sempre (chave "HRVJ|RM"); o resto exige o app de Edição v18. Instituição que
@@ -2893,7 +2894,7 @@ const lRel = (function(){
     const parcial = ultE && D.total < ultE[1];
     const perProd = (D.ultimo||hoje()).slice(3,5)+"/"+(D.ultimo||hoje()).slice(6,10);
     const novos = Math.max(0, D.total - base);
-    corpo.innerHTML = dropo + seletor
+    corpo.innerHTML = dropo + autoBox() + seletor
       + '<div class="kpis">'
       + ['Exames no arquivo|'+D.total, (baseQuando?'Desde a entrega de '+baseQuando:'Desde '+REF.desde+' (sem entrega anterior)')+'|'+novos, 'Período|'+D.primeiro+" a "+D.ultimo,
          'Radiologistas|'+D.radiologistas, 'Modalidade|'+MOD_ROT(md), 'Hospital|'+sig]
@@ -2931,7 +2932,7 @@ const lRel = (function(){
       + '<label>Laudos finalizados de<br><input id="rl-nlde" style="width:120px" placeholder="DD/MM/AAAA"></label>'
       + '<label>até (inclusive)<br><input id="rl-nlate" style="width:120px" placeholder="DD/MM/AAAA"></label>'
       + '<button type="button" id="rl-nlgravar">Guardar os laudos desta nota para o demonstrativo</button><span class="meta" id="rl-nlmsg"></span></div>'
-      + '<p class="meta" style="margin:6px 0 0">Depois que a nota sair, guarde aqui a lista de laudos dela (todas as modalidades do '+esc(sig)+', pela data de finalização, um exame finalizado duas vezes conta uma vez). Ela alimenta o <b>Demonstrativo por médico na nota</b>, logo abaixo. Guardar de novo a mesma medição substitui a lista. Os números da nota (bruto, retenções, líquido) vão à mão na aba Notas_Fiscais da planilha de cobrança.</p>'
+      + '<p class="meta" style="margin:6px 0 0">Depois que a nota sair, guarde aqui a lista de laudos dela (todas as modalidades do '+esc(sig)+', pela data de finalização, um exame finalizado duas vezes conta uma vez). Ela alimenta o <b>Demonstrativo por médico na nota</b>, logo abaixo. Guardar de novo a mesma medição substitui a lista. Desde 14/12/2026 isto é feito sozinho quando a planilha é lida (quadro no alto da tela); este botão fica para corrigir. Os números da nota (bruto, retenções, líquido) a Central calcula e grava na aba Notas_Fiscais da planilha de cobrança.</p>'
       + confereAT(sig)
       + '<p class="meta" style="margin:8px 0 0">Use depois de enviar o fechamento ao hospital: grava os laudos de cada modalidade e a data do relatório na linha da medição (aba '+esc(sig==="HRVJ"?"Medicoes":"Medicoes_"+sig)+'), e a cobrança passa a acompanhar a nota e o pagamento. O desconto do que já está nas medições anteriores é feito sozinho na gravação, e a planilha recebe só os laudos do período.</p>'
       + '</div>'
@@ -2986,12 +2987,155 @@ const lRel = (function(){
       const lim = semRepetido(bruto), linhas = lim.linhas;
       LINHAS = linhas; GRUPOS = inventario(linhas); SEL = GRUPOS[0];
       D = analisar(LINHAS, SEL);
+      AUTO = null;
       tela();
+      autoTudo();
       if(lim.tirou){ const m=$("#rl-msg"); if(m) m.textContent = lim.tirou===1 ? "1 exame finalizado duas vezes no arquivo foi contado uma vez só." : lim.tirou+" finalizações repetidas no arquivo foram contadas uma vez só."; }
     }catch(e){
       if(st) st.textContent = String((e&&e.message)||e);
       else alert(String((e&&e.message)||e));
     }
+  }
+
+
+  /* ---------- FECHAMENTO AUTOMÁTICO (14/12/2026, regra do Marcos) ----------
+     "Nada pode depender da Carla fazer correções além de subir as planilhas." Assim que o arquivo é
+     lido, a tela faz sozinha, para cada hospital do arquivo: guarda a entrega do dia, lança a
+     produção pelo mês da assinatura, registra a medição aberta e guarda os laudos de cada medição
+     (app de Edição v27). O app decide a medição de cada laudo pela contagem da aba de medições e não
+     repete exame que já está em outra nota. A linha da nota fiscal nasce com bruto, retenções e
+     líquido calculados. Só dois dados vêm de fora e têm campo aqui: o número da nota e a data do
+     pagamento. Os botões de baixo continuam valendo para corrigir. Arquivo antigo ou parcial não
+     grava entrega; o que o app recusa aparece em "Precisa de atenção". */
+  const precoDe = g => parseFloat(String(ls("trx-rel-preco"+(g.chave!==LEGADO?"-"+g.chave:""))||PRECO_MOD[g.mod]||"0").replace(",","."))||0;
+  const parteDe = sig => { const g = GRUPOS.find(x=>x.sigla===sig && pacoteDe(x.chave) && pacoteDe(x.chave).parte);
+    return g ? String(pacoteDe(g.chave).parte).charAt(0).toUpperCase() : String(medNums(sig)[0]).charAt(0); };
+  const diasEntre = (a,b) => { const d = x => { const i=dIso(x); return i ? Date.UTC(+i.slice(0,4), +i.slice(4,6)-1, +i.slice(6,8)) : NaN; }; return Math.round((d(b)-d(a))/86400000); };
+  const brIso = i => i ? i.slice(6,8)+"/"+i.slice(4,6)+"/"+i.slice(0,4) : "";
+  async function lancaProducao(g, preco, em){
+    const cFim = colDe(LINHAS,"Finalizados em"), porMes = {};
+    LINHAS.forEach(r=>{ const per = mesDe(r[cFim]); if(!per) return; (porMes[per] = porMes[per] || []).push(r); });
+    const r = {feitos:[], mantidos:[], falhas:[]};
+    for(const per of Object.keys(porMes).sort()){
+      let d = null; try{ d = analisar(porMes[per], g); }catch(e){ d = null; }
+      if(!d || !d.total) continue;
+      const linhas = Object.keys(d.med).sort((a,b)=>d.med[b]-d.med[a]).map(n=>({
+        medico:n, exames:d.med[n], at:(d.medAt&&d.medAt[n])||0, receita:+(d.med[n]*preco).toFixed(2),
+        obs:"Lançado pela aba Relatórios em "+em+" (assinados de "+d.primeiro+" a "+d.ultimo+")" }));
+      try{ await posta({action:"producaoLancar", dados:{periodo:per, contrato:g.sigla, modalidade:g.mod, de:d.primeiro, ate:d.ultimo, linhas:linhas}}, 25);
+        r.feitos.push(per.slice(5,7)+"/"+per.slice(0,4)+" com "+d.total); }
+      catch(e){ const t = String((e&&e.message)||e);
+        // arquivo que cobre só parte de um período já lançado: o app mantém o que estava (v25)
+        if(/so uma parte/.test(t)) r.mantidos.push(per.slice(5,7)+"/"+per.slice(0,4)); else { r.falhas.push(per.slice(5,7)+"/"+per.slice(0,4)+": "+t); if(/PIN|LOGIN|apelido|permiss/i.test(t)) throw e; } }
+    }
+    return r;
+  }
+  async function sincNotas(sig){
+    const linhas = laudosDaNota(sig, "01/01/2000", "31/12/2099");
+    const j = await posta({action:"notasSincronizar", d:{contrato:sig, linhas:linhas}}, 27);
+    AUTO.notas[sig] = j;
+    return j;
+  }
+  function pintaAuto(){ const b = $("#rl-auto"); if(b){ b.outerHTML = autoBox(); ligaAuto(); } }
+  async function autoTudo(){
+    if(autoRodando || !LINHAS) return;
+    autoRodando = true;
+    const A = AUTO = {itens:[], notas:{}, rodando:true};
+    const diz = (tipo,t) => { A.itens.push([tipo,t]); if(AUTO===A) pintaAuto(); };
+    const s0 = SEL, d0 = D, em = hoje();
+    tela();
+    try{
+      try{ await confereApp(27); }
+      catch(e){ diz("erro", "A gravação automática precisa do app de Edição v27, que ainda não foi implantado. Nada foi gravado sozinho; os botões abaixo seguem funcionando."); return; }
+      const sigs = []; GRUPOS.forEach(g=>{ if(sigs.indexOf(g.sigla)<0) sigs.push(g.sigla); });
+      for(const sig of sigs){
+        const gs = GRUPOS.filter(g=>g.sigla===sig);
+        // 1. entrega do dia, por modalidade
+        for(const g of gs){
+          const rot = sig+" "+MOD_ROT(g.mod);
+          try{
+            SEL = g; D = analisar(LINHAS, g);
+            const es = entregas(), ult = es.length ? es[es.length-1] : null, p = pacoteDe(g.chave);
+            if(ult && D.total < ult[1]) diz("info", "Entrega de "+rot+" não guardada: o arquivo tem "+D.total+" exames e a última entrega já tinha "+ult[1]+".");
+            else if(p && p.inicio && dIso(D.primeiro) < dIso(p.inicio)) diz("info", "Entrega de "+rot+" não guardada: o arquivo traz laudos de antes de "+p.inicio+", início do pacote atual.");
+            else if(diasEntre(D.ultimo, em) > 5) diz("info", "Entrega de "+rot+" não guardada: o último laudo do arquivo é de "+D.ultimo+".");
+            else { await registra(em, D.total, parseInt((p&&p.qtd)||g.pacote,10)||0); diz("ok", "Entrega de "+em+" guardada: "+D.total+" de "+rot+"."); }
+          }catch(e){ diz("erro", "Entrega de "+rot+": "+String((e&&e.message)||e)); if(/PIN|LOGIN|apelido|Sem apelido|permiss/i.test(String((e&&e.message)||e))) return; }
+          finally{ SEL = s0; D = d0; }
+        }
+        // 2. produção por médico, pelo mês da assinatura
+        for(const g of gs){
+          const rot = sig+" "+MOD_ROT(g.mod), preco = precoDe(g);
+          if(!(preco>0)){ diz("aviso", "Produção de "+rot+" não lançada: falta o valor por laudo dessa modalidade."); continue; }
+          try{ const r = await lancaProducao(g, preco, em);
+            if(r.feitos.length) diz("ok", "Produção de "+rot+" lançada: "+r.feitos.join("; ")+" exames.");
+            if(r.mantidos.length) diz("info", "Produção de "+rot+" de "+r.mantidos.join(" e ")+" mantida como estava: o arquivo cobre só parte desse período.");
+            r.falhas.forEach(t=>diz("aviso", "Produção de "+rot+" de "+t));
+          }catch(e){ diz("erro", "Produção de "+rot+": "+String((e&&e.message)||e)); return; }
+        }
+        // 3. medição aberta do hospital
+        try{
+          const porDia = {}; gs.forEach(g=>{ porDia[g.mod] = comSel(g, d=>Object.assign({}, d.dias)); });
+          const j = await posta({action:"medicaoAuto", m:{contrato:sig, parte:parteDe(sig), porDia:porDia, enviadoEm:em}}, 27);
+          if(j.nada) diz("info", "Medição do "+sig+": "+j.motivo);
+          else { const r = j.modalidades||{}, seg = (j.seguintes||[]).map(x=>x.numero+" com "+Object.keys(x.laudos).filter(k=>x.laudos[k]>0).map(k=>x.laudos[k]+" de "+MOD_ROT(k)).join(", "));
+            diz("ok", "Medição "+j.numero+" do "+sig+(j.igual?" sem mudança: ":" registrada: ")+Object.keys(r).map(k=>r[k].laudos+" de "+MOD_ROT(k)).join(", ")+(seg.length?"; seguintes: "+seg.join("; "):"")+"."); }
+        }catch(e){ diz("aviso", "Medição do "+sig+": "+String((e&&e.message)||e)); }
+        // 4. laudos de cada medição e linha da nota
+        try{ const j = await sincNotas(sig);
+          (j.medicoes||[]).forEach(m=>{
+            if(m.estado==="guardar") diz("ok", "Laudos da medição "+m.numero+" do "+sig+" guardados: "+m.laudos+".");
+            else if(m.estado==="incompleta" || m.estado==="espera") diz("aviso", "Laudos da medição "+m.numero+" do "+sig+" não guardados. "+m.motivo);
+          });
+          (j.notasAbertas||[]).forEach(n=>diz("ok", "Linha da nota da medição "+n+" do "+sig+" aberta com bruto, retenções e líquido calculados."));
+          if(j.semMedicao) diz("info", j.semMedicao+" laudos do "+sig+" neste arquivo ainda não pertencem a nenhuma medição guardada.");
+        }catch(e){ diz("aviso", "Laudos das notas do "+sig+": "+String((e&&e.message)||e)); }
+      }
+      demoNotas = null; demoTela();
+    }finally{ A.rodando = false; autoRodando = false; SEL = s0; D = d0; if(AUTO===A) pintaAuto(); }
+  }
+  function autoBox(){
+    const A = AUTO; if(!A) return '';
+    const cor = {ok:"#1a7f37", aviso:"#b26a00", erro:"#b42318", info:"#5b6777"}, ic = {ok:"✓", aviso:"!", erro:"✕", info:"·"};
+    const pede = A.itens.filter(x=>x[0]==="aviso"||x[0]==="erro");
+    const hojeI = dIso(hoje()), fatos = [];
+    Object.keys(A.notas).forEach(sig=>((A.notas[sig]||{}).medicoes||[]).forEach(m=>{
+      if(!m.nf && m.fim && m.fim < hojeI && m.laudos) fatos.push("A medição "+m.numero+" do "+sig+" fechou em "+brIso(m.fim)+" e ainda não tem nota. Quando a nota for emitida, informe o número abaixo.");
+      else if(m.nf && !m.pago) fatos.push("A NF "+m.nf+" ("+sig+" "+m.numero+") aguarda pagamento. Quando o hospital pagar, informe a data abaixo.");
+    }));
+    const linha = x => '<div style="display:flex;gap:8px;margin:2px 0"><span style="color:'+cor[x[0]]+';font-weight:700;width:12px;flex-shrink:0">'+ic[x[0]]+'</span><span'+(x[0]==="info"?' class="meta"':'')+'>'+esc(x[1])+'</span></div>';
+    const sigs = Object.keys(A.notas);
+    const tab = sigs.length ? '<div class="tbl" style="margin-top:10px"><table><thead><tr><th>Hospital</th><th>Medição</th><th>Laudos guardados</th><th>Nota</th><th>Pagamento</th></tr></thead><tbody>'
+      + sigs.map(sig=>((A.notas[sig]||{}).medicoes||[]).map(m=>'<tr><td>'+esc(sig)+'</td><td class="mono">'+esc(m.numero)+'</td><td class="mono">'+m.laudos+' de '+m.esperado+'</td><td>'+(m.nf?'NF '+esc(m.nf):'<span class="meta">sem nota</span>')+'</td><td>'+(m.pago?esc(m.pago):'<span class="meta">'+(m.nf?'não recebida':'—')+'</span>')+'</td></tr>').join("")).join("")
+      + '</tbody></table></div>' : '';
+    const form = sigs.length ? '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">'
+      + '<label>Medição<br><select id="au-med">'+sigs.map(sig=>((A.notas[sig]||{}).medicoes||[]).filter(m=>!m.pago).map(m=>'<option value="'+esc(sig+"|"+m.numero)+'">'+esc(sig+" "+m.numero)+'</option>').join("")).join("")+'</select></label>'
+      + '<label>Nº da nota<br><input id="au-nf" style="width:90px" placeholder="192"></label>'
+      + '<label>Nota emitida em<br><input id="au-em" style="width:120px" placeholder="DD/MM/AAAA"></label>'
+      + '<label>Paga em<br><input id="au-pg" style="width:120px" placeholder="DD/MM/AAAA"></label>'
+      + '<button type="button" id="au-gravar">Registrar nota ou pagamento</button><span class="meta" id="au-msg"></span></div>'
+      + '<p class="meta" style="margin:6px 0 0">Estes são os únicos dados que não vêm da planilha do sistema. Preencha só o que aconteceu: o número e a data quando a nota sair, a data do pagamento quando o hospital pagar. Bruto, retenções e líquido a Central calcula.</p>' : '';
+    return '<div class="band" id="rl-auto" style="border-left:4px solid '+(A.rodando?"#0095bd":pede.length?cor.aviso:cor.ok)+'">'
+      + '<div style="font-weight:700;margin-bottom:6px">'+(A.rodando ? "Gravando sozinho na planilha…" : !A.itens.some(x=>x[0]==="ok") && pede.length ? "Nada foi gravado sozinho." : pede.length ? "Gravado. Precisa de atenção em "+pede.length+(pede.length===1?" ponto":" pontos") : "Tudo gravado sozinho. Não há nada para corrigir.")+'</div>'
+      + (pede.length && !A.rodando ? pede.map(linha).join("") + '<div style="height:6px"></div>' : '')
+      + A.itens.filter(x=>A.rodando || !(x[0]==="aviso"||x[0]==="erro")).map(linha).join("")
+      + (A.rodando ? '' : fatos.map(t=>linha(["aviso",t])).join("") + tab + form)
+      + '</div>';
+  }
+  function ligaAuto(){
+    const bt = $("#au-gravar"); if(!bt || bt.dataset.on) return; bt.dataset.on = "1";
+    bt.addEventListener("click", async ()=>{ const m = $("#au-msg"), alvo = String(($("#au-med")||{}).value||"").split("|");
+      const nf = $("#au-nf").value.trim(), em = $("#au-em").value.trim(), pg = $("#au-pg").value.trim();
+      if(alvo.length<2){ m.textContent = "Escolha a medição."; return; }
+      if(!nf && !pg){ m.textContent = "Preencha o número da nota ou a data do pagamento."; return; }
+      if((em && !dIso(em)) || (pg && !dIso(pg))){ m.textContent = "As datas precisam estar no formato DD/MM/AAAA."; return; }
+      bt.disabled = true; m.textContent = "Gravando…";
+      try{ const j = await posta({action:"notaDados", n:{contrato:alvo[0], medicao:alvo[1], nf:nf, emissao:em, pagoEm:pg}}, 27);
+        await sincNotas(alvo[0]);
+        AUTO.itens.push(["ok", "Medição "+j.medicao+" do "+j.contrato+": "+(nf?"NF "+j.nf+" registrada":"")+(nf&&pg?" e ":"")+(pg?"pagamento em "+j.pago+" registrado":"")+"."]);
+        demoNotas = null; demoTela(); pintaAuto();
+      }catch(e){ m.textContent = String((e&&e.message)||e); bt.disabled = false; }
+    });
   }
 
   function ligaBotoes(){
@@ -3064,6 +3208,7 @@ const lRel = (function(){
           +(seg.length?" Finalizados depois do fim do período, gravados em "+seg.join("; ")+".":"");
       }catch(e){ m.textContent = String((e&&e.message)||e); } });
     $("#rl-prod").addEventListener("click", ()=>mandarProducao(msg));
+    ligaAuto();
   }
   function guardaPrefs(f){ const x=suf(); ls("trx-rel-preco"+x,String(f.preco)); ls("trx-rel-pacote"+x,String(f.pacote||"")); ls("trx-rel-prazo"+x,f.prazoPg); ls("trx-rel-medicao"+x,f.medicao);
     if(x){ ls("trx-rel-cliente"+x,f.cliente); ls("trx-rel-contrato"+x,f.contratoRot); } }

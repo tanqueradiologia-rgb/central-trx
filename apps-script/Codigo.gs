@@ -1,5 +1,12 @@
 /**
- * Central TRX · Edição — v26 (11/12/2026): a nota diz se já foi recebida. demonstrativoNotas e
+ * Central TRX · Edição — v27 (14/12/2026): fechamento automático. Regra do Marcos (14/12/2026): a
+ *   Carla só sobe a planilha; nada depende de correção à mão. Três ações novas, usadas pela aba
+ *   Relatórios logo depois de ler o arquivo: medicaoAuto (escolhe sozinha a medição aberta da Parte
+ *   e grava os laudos por período), notasSincronizar (guarda os laudos de cada medição na
+ *   Notas_Laudos pela contagem da aba de medições, sem repetir exame que já está em outra nota, e
+ *   abre a linha da Notas_Fiscais com bruto, retenções e líquido calculados quando a medição já
+ *   tem número de nota) e notaDados (número e data da nota e data do pagamento, digitados na tela).
+ *   v26 (11/12/2026): a nota diz se já foi recebida. demonstrativoNotas e
  *   demonstrativoMedico devolvem "recebida" (data) por nota: vale a coluna Recebida_em da aba
  *   Notas_Fiscais e, vazia, a coluna "Pago em" da linha da medição (Medicoes ou Medicoes_<sigla>).
  *   O fechamento de repasse por médico usa isso para dizer se o repasse já pode ser pago (regra do
@@ -229,7 +236,10 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 26 };
+    else if (p.action === 'versao') out = { versao: 27 };
+    else if (p.action === 'medicaoAuto') out = medicaoAuto(p.cred, p.m);
+    else if (p.action === 'notasSincronizar') out = notasSincronizar(p.cred, p.d);
+    else if (p.action === 'notaDados') out = notaDados(p.cred, p.n);
     else if (p.action === 'demonstrativoNotas') out = demonstrativoNotas(p.cred);
     else if (p.action === 'demonstrativoMedico') out = demonstrativoMedico(p.cred, p.q);
     else if (p.action === 'notaLaudosGravar') out = notaLaudosGravar(p.cred, p.n);
@@ -1142,6 +1152,16 @@ function medicaoGravar(cred, m) {
       if (m.acumulado && !cabe(k)) throw new Error('O acumulado de ' + k + ' (' + (fimSel ? r.ateFim + ' ate o fim do periodo' : laudos[k]) + ') nao passa do que ja esta nas medicoes anteriores (' + r.anteriores + '). Nada foi gravado.');
       notas.push(r.laudos + ' de ' + k + (r.anteriores || r.depois ? ' (' + r.ateFim + ' acumulados' + (r.depois ? ' ate o fim do periodo' : '') + (r.anteriores ? ' menos ' + r.anteriores + ' das anteriores' : '') + ')' : '') + (r.antes && String(r.antes) !== String(r.laudos) ? ' (antes: ' + r.antes + ')' : ''));
     });
+    // v27: no modo automatico, arquivo que nao muda nenhum numero nao regrava nem anota de novo
+    if (m.auto) {
+      const igual = mods.every(function (k) { return String(resultado[k].laudos > 0 ? resultado[k].laudos : '') === String(resultado[k].antes || ''); })
+        && seguintes.every(function (s) { return mods.every(function (k) { return !(s.q[k] > 0) || String(sh.getRange(s.linha, MED_COL[k]).getDisplayValue()) === String(s.q[k]); }); });
+      if (igual) {
+        const rmI = resultado.RM || resultado[mods[0]];
+        return { numero: numero, contrato: contrato, aba: nomeAba, igual: true, laudos: rmI.laudos, modalidades: resultado,
+          seguintes: seguintes.map(function (s) { return { numero: s.numero, laudos: s.q }; }) };
+      }
+    }
     // so grava depois de conferir todas as modalidades: ou entra tudo, ou nada
     const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm');
     const quem = eu.nome || eu.email;
@@ -1382,5 +1402,232 @@ function notaLaudosGravar(cred, n) {
     sh.getRange(inicio, 1, novas.length, NL_COLS.length).setNumberFormat('@').setValues(novas.map(function (r) { return r.map(String); }));
     const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm');
     return { gravou: novas.length, tirou: tirou, contrato: contrato, medicao: medicao, quando: agora, autor: eu.nome || eu.email };
+  } finally { lock.releaseLock(); }
+}
+
+
+/* ---------------- fechamento automatico (v27, 14/12/2026) ----------------
+ * Regra do Marcos (14/12/2026): a unica acao da Carla e subir a planilha. A aba Relatorios chama,
+ * sem clique, medicaoAuto e notasSincronizar para cada hospital do arquivo. Nenhum nome de medico
+ * nem valor de repasse mora aqui. */
+
+const MED_C = { numero: 1, competencia: 3, inicio: 4, fim: 5, valor: 10, enviado: 11, nfEm: 12, nf: 13, pago: 15 };
+// Retencoes da nota de servico, como na NF 191 (IRRF 1,5% e PIS/COFINS/CSLL 4,65% retidos; ISS 2% nao retido)
+const NOTA_PCT = { irrf: 1.5, csrf: 4.65, iss: 2 };
+
+function abaMedicoes_(contrato) { return contrato === 'HRVJ' ? 'Medicoes' : 'Medicoes_' + contrato; }
+
+/** Le as medicoes de um contrato na ordem da aba. */
+function medicoesDe_(ss, contrato) {
+  const sh = ss.getSheetByName(abaMedicoes_(contrato));
+  if (!sh) throw new Error('A aba ' + abaMedicoes_(contrato) + ' nao existe na planilha de cobranca.');
+  const n = Math.min(sh.getLastRow(), 40), larg = Math.max(sh.getLastColumn(), MED_COL.ACOR);
+  const v = n > 1 ? sh.getRange(2, 1, n - 1, larg).getDisplayValues() : [];
+  const out = [];
+  v.forEach(function (r, i) {
+    const num = String(r[0]).trim().toUpperCase();
+    if (!/^[A-Z]-\d{1,2}$/.test(num)) return;
+    const q = {};
+    Object.keys(MED_COL).forEach(function (k) { const x = parseInt(r[MED_COL[k] - 1], 10); if (x > 0) q[k] = x; });
+    out.push({ numero: num, parte: num.charAt(0), linha: i + 2, ini: dataBr_(r[MED_C.inicio - 1]), fim: dataBr_(r[MED_C.fim - 1]), q: q,
+      competencia: r[MED_C.competencia - 1], valor: numBr_(r[MED_C.valor - 1]), nfEm: String(r[MED_C.nfEm - 1]).trim(),
+      nf: String(r[MED_C.nf - 1]).trim(), pago: String(r[MED_C.pago - 1]).trim() });
+  });
+  return { sh: sh, meds: out };
+}
+
+/** Medicao automatica: a pagina manda os laudos por dia de cada modalidade e a Parte do contrato.
+ *  Entram so os dias a partir do inicio da Parte (o arquivo pode trazer o pacote anterior) e a
+ *  medicao escolhida e a primeira da Parte ainda sem numero de nota. m = {contrato, parte, porDia, enviadoEm} */
+function medicaoAuto(cred, m) {
+  lancador_(cred);
+  m = m || {};
+  const contrato = String(m.contrato || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const parte = String(m.parte || '').trim().toUpperCase().charAt(0);
+  if (!contrato || !parte) throw new Error('Diga o hospital e a Parte da medicao.');
+  const M = medicoesDe_(SpreadsheetApp.openById(FATUR_ID), contrato).meds.filter(function (x) { return x.parte === parte; });
+  if (!M.length) return { nada: true, motivo: 'A aba de medições do ' + contrato + ' não tem medição da Parte ' + parte + '.' };
+  const ini = M[0].ini;
+  if (!ini) return { nada: true, motivo: 'A Parte ' + parte + ' do ' + contrato + ' ainda não tem data de início.' };
+  const aberta = M.filter(function (x) { return !x.nf; })[0];
+  if (!aberta) return { nada: true, motivo: 'Todas as medições da Parte ' + parte + ' do ' + contrato + ' já têm nota.' };
+  const laudos = {}, porDia = {};
+  Object.keys(m.porDia || {}).forEach(function (k) {
+    const K = String(k).toUpperCase(), o = m.porDia[k] || {}, d = {};
+    let soma = 0;
+    Object.keys(o).forEach(function (dia) { const n = parseInt(o[dia], 10), iso = dataBr_(dia); if (iso && iso >= ini && n > 0) { d[dia] = n; soma += n; } });
+    if (soma > 0 && MED_COL[K]) { laudos[K] = soma; porDia[K] = d; }
+  });
+  if (!Object.keys(laudos).length) return { nada: true, motivo: 'O arquivo não tem laudo do ' + contrato + ' a partir de ' + fimAnterior_(ini) + ', início da medição em curso.' };
+  return medicaoGravar(cred, { numero: aberta.numero, contrato: contrato, laudos: laudos, porDia: porDia, enviadoEm: m.enviadoEm, acumulado: true, auto: true });
+}
+
+/** Decide, sem tocar em planilha, que laudos do arquivo vao para cada medicao.
+ *  meds: medicoes na ordem da aba ({numero, ini, fim, q:{MOD:n}, nf}); guard: {NUMERO: [acessos ja guardados]};
+ *  linhas: laudos do arquivo ({acesso, mod, dia (AAAAMMDD), ord (ordenavel)}).
+ *  Regras: medicao com nota e laudos guardados nao muda; exame guardado em outra medicao nunca entra
+ *  de novo (retificacao assinada depois nao vai para a nota seguinte); cada medicao recebe, por
+ *  modalidade, os primeiros laudos livres do periodo dela ate a quantidade que esta na aba; arquivo
+ *  que nao cobre a medicao inteira nao grava nada nela, e a medicao seguinte so e preenchida quando
+ *  as anteriores ja estao guardadas. */
+function distribuiLaudos_(meds, guard, linhas) {
+  const dono = {}, usado = {}, out = [];
+  Object.keys(guard).forEach(function (n) { guard[n].forEach(function (a) { dono[a] = n; }); });
+  let cadeia = true, travou = '';
+  meds.forEach(function (m) {
+    const mods = Object.keys(m.q), esperado = mods.reduce(function (a, k) { return a + m.q[k]; }, 0);
+    if (!esperado) return;
+    const tem = guard[m.numero] || [];
+    if (m.nf && tem.length) { out.push({ numero: m.numero, estado: 'fechada', laudos: tem.length, esperado: esperado }); return; }
+    // medicao ja guardada so e refeita por arquivo que traz os laudos dela (o arquivo do bolsao nao refaz o pacote anterior)
+    if (tem.length) {
+      const noArq = {}; linhas.forEach(function (l) { noArq[l.acesso] = 1; });
+      const achou = tem.filter(function (a) { return noArq[a]; }).length;
+      if (achou < tem.length * 0.9) { out.push({ numero: m.numero, estado: 'mantida', laudos: tem.length, esperado: esperado, motivo: 'O arquivo não traz os laudos desta medição. Ficou o que já estava guardado.' }); return; }
+    }
+    if (!cadeia) { out.push({ numero: m.numero, estado: 'espera', laudos: tem.length, esperado: esperado, motivo: 'A medição ' + travou + ' ainda não tem os laudos guardados. Suba uma vez a planilha com o período inteiro dela.' }); return; }
+    const livres = linhas.filter(function (l) { return !usado[l.acesso] && (!dono[l.acesso] || dono[l.acesso] === m.numero) && l.dia >= m.ini && l.dia <= m.fim; })
+      .sort(function (a, b) { return a.ord < b.ord ? -1 : a.ord > b.ord ? 1 : 0; });
+    let pega = [], falta = '';
+    mods.forEach(function (k) {
+      const c = livres.filter(function (l) { return l.mod === k; }).slice(0, m.q[k]);
+      if (c.length < m.q[k]) falta += (falta ? '; ' : '') + c.length + ' de ' + m.q[k] + ' de ' + k;
+      pega = pega.concat(c);
+    });
+    if (falta) {
+      if (tem.length) out.push({ numero: m.numero, estado: 'mantida', laudos: tem.length, esperado: esperado, motivo: 'O arquivo não traz a medição inteira (' + falta + '). Ficou o que já estava guardado.' });
+      else { cadeia = false; travou = m.numero; out.push({ numero: m.numero, estado: 'incompleta', laudos: 0, esperado: esperado, motivo: 'O arquivo não traz a medição inteira (achei ' + falta + '). Suba uma vez a planilha com o período inteiro dela.' }); }
+      return;
+    }
+    pega.forEach(function (l) { usado[l.acesso] = 1; });
+    out.push({ numero: m.numero, estado: 'guardar', laudos: pega.length, esperado: esperado, linhas: pega });
+  });
+  return out;
+}
+
+/** Guarda os laudos de cada medicao do contrato e abre a linha da nota quando ja ha numero.
+ *  d = {contrato, linhas: [{acesso, fim, exame, mod, medico, crm, uf, at, valor}]} (todos os laudos do hospital no arquivo) */
+function notasSincronizar(cred, d) {
+  const eu = lancador_(cred);
+  d = d || {};
+  const contrato = String(d.contrato || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  const ls = Array.isArray(d.linhas) ? d.linhas : [];
+  if (!contrato) throw new Error('Diga o hospital.');
+  if (ls.length > 20000) throw new Error('Laudos demais em um arquivo.');
+  const vistos = {}, linhas = [];
+  ls.forEach(function (l) {
+    const ac = String(l.acesso || '').trim().slice(0, 30), fim = String(l.fim || '').trim().slice(0, 25), dia = dataBr_(fim.slice(0, 10));
+    if (!ac || !dia || vistos[ac + '|' + mod_(l.mod)]) return;
+    vistos[ac + '|' + mod_(l.mod)] = 1;
+    linhas.push({ acesso: ac, fim: fim, dia: dia, ord: dia + fim.slice(10), mod: mod_(l.mod), exame: String(l.exame || '').slice(0, 120), medico: String(l.medico || '').slice(0, 80),
+      crm: String(l.crm || '').slice(0, 15), uf: String(l.uf || '').slice(0, 2).toUpperCase(), at: !!l.at, valor: Number(l.valor) });
+  });
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('A planilha esta ocupada. Tente de novo em alguns segundos.');
+  try {
+    const ss = SpreadsheetApp.openById(FATUR_ID);
+    const meds = medicoesDe_(ss, contrato).meds;
+    let sh = ss.getSheetByName(ABA_NL);
+    if (!sh) { sh = ss.insertSheet(ABA_NL); sh.getRange(1, 1, 1, NL_COLS.length).setValues([NL_COLS]); sh.setFrozenRows(1); }
+    const ult = sh.getLastRow();
+    const todas = ult > 1 ? sh.getRange(2, 1, ult - 1, NL_COLS.length).getDisplayValues() : [];
+    const guard = {};
+    todas.forEach(function (r) { if (String(r[0]).trim().toUpperCase() === contrato) { const n = String(r[1]).trim().toUpperCase(); (guard[n] = guard[n] || []).push(String(r[3]).trim()); } });
+    const plano = linhas.length ? distribuiLaudos_(meds, guard, linhas) : [];
+    const nfDe = {}; meds.forEach(function (m) { nfDe[m.numero] = m.nf; });
+    const trocar = {};
+    plano.forEach(function (p) {
+      if (p.estado !== 'guardar') return;
+      p.linhas.forEach(function (l) { if (!(l.valor > 0)) throw new Error('Há laudo sem valor por laudo (acesso ' + l.acesso + ', ' + l.mod + '). Nada foi gravado.'); });
+      // nada muda quando a lista guardada ja e a mesma
+      const antes = (guard[p.numero] || []).slice().sort().join(','), agora = p.linhas.map(function (l) { return l.acesso; }).sort().join(',');
+      if (antes === agora) { p.estado = 'igual'; return; }
+      trocar[p.numero] = p;
+    });
+    const nums = Object.keys(trocar);
+    if (nums.length) {
+      // a aba e reescrita de uma vez: ficam as linhas dos outros contratos e das medicoes que nao mudaram
+      const ficam = todas.filter(function (r) { return !(String(r[0]).trim().toUpperCase() === contrato && trocar[String(r[1]).trim().toUpperCase()]); });
+      let novas = [];
+      nums.forEach(function (n) {
+        novas = novas.concat(trocar[n].linhas.map(function (l) { return [contrato, n, nfDe[n] || '', l.acesso, l.fim, l.exame, l.mod, l.medico, l.crm, l.uf, l.at ? 'sim' : '', String(l.valor)]; }));
+      });
+      const tudo = ficam.concat(novas);
+      sh.getRange(2, 1, tudo.length, NL_COLS.length).setNumberFormat('@').setValues(tudo);
+      if (ult - 1 > tudo.length) sh.getRange(2 + tudo.length, 1, ult - 1 - tudo.length, NL_COLS.length).clearContent();
+    }
+    const fiscais = notasFiscaisAbrir_(ss, contrato, meds);
+    const sobra = linhas.length ? (function () {
+      const posto = {}; Object.keys(guard).forEach(function (n) { guard[n].forEach(function (a) { posto[a] = 1; }); });
+      plano.forEach(function (p) { (p.linhas || []).forEach(function (l) { posto[l.acesso] = 1; }); });
+      return linhas.filter(function (l) { return !posto[l.acesso]; }).length;
+    })() : 0;
+    return { contrato: contrato, quando: Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm'), autor: eu.nome || eu.email, semMedicao: sobra, notasAbertas: fiscais,
+      medicoes: plano.map(function (p) { const m = meds.filter(function (x) { return x.numero === p.numero; })[0] || {};
+        return { numero: p.numero, estado: p.estado, laudos: p.laudos, esperado: p.esperado, motivo: p.motivo || '', nf: m.nf || '', pago: m.pago || '', fim: m.fim || '' }; }) };
+  } finally { lock.releaseLock(); }
+}
+
+/** Abre na Notas_Fiscais a linha de cada medicao que ja tem numero de nota na aba de medicoes e
+ *  ainda nao tem linha. Bruto = valor da medicao; retencoes e liquido calculados (NOTA_PCT). */
+function notasFiscaisAbrir_(ss, contrato, meds) {
+  const sh = ss.getSheetByName(ABA_NF);
+  if (!sh || sh.getLastRow() < 1) return [];
+  const cab = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(function (x) { return String(x).trim(); });
+  const tem = {}; let modelo = null;
+  objetos_(ss, ABA_NF).forEach(function (n) { tem[chaveNota_(n.Contrato, n.Medicao)] = 1; if (String(n.Contrato).toUpperCase() === contrato) modelo = n; });
+  const r2 = function (x) { return Math.round(x * 100) / 100; };
+  const abertas = [];
+  meds.forEach(function (m) {
+    if (!m.nf || !(m.valor > 0) || tem[chaveNota_(contrato, m.numero)]) return;
+    const irrf = r2(m.valor * NOTA_PCT.irrf / 100), csrf = r2(m.valor * NOTA_PCT.csrf / 100), iss = r2(m.valor * NOTA_PCT.iss / 100);
+    const o = { Contrato: contrato, Medicao: m.numero, NF: m.nf, Emissao: m.nfEm, Competencia: m.competencia, Tomador: modelo ? modelo.Tomador : '', CNPJ_tomador: modelo ? modelo.CNPJ_tomador : '',
+      Bruto: m.valor, IRRF: irrf, CSRF: csrf, ISS: iss, ISS_retido: 'nao', Liquido: r2(m.valor - irrf - csrf), Servico: modelo ? modelo.Servico : '',
+      Obs: 'Linha aberta pela Central em ' + Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy') + ' com valores calculados (IRRF 1,5%, PIS/COFINS/CSLL 4,65%, ISS 2% não retido). A contabilidade confere com a nota.' };
+    sh.getRange(sh.getLastRow() + 1, 1, 1, cab.length).setValues([cab.map(function (k) { return o[k] === undefined ? '' : o[k]; })]);
+    abertas.push(m.numero);
+  });
+  return abertas;
+}
+
+/** Numero e data da nota e data do pagamento, digitados na tela. n = {contrato, medicao, nf, emissao, pagoEm}.
+ *  Campo vazio nao apaga o que ja esta na planilha. */
+function notaDados(cred, n) {
+  const eu = lancador_(cred);
+  n = n || {};
+  const contrato = String(n.contrato || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const medicao = String(n.medicao || '').trim().toUpperCase();
+  const nf = String(n.nf || '').replace(/[^0-9A-Za-z\-\/]/g, '').slice(0, 20);
+  const emissao = String(n.emissao || '').trim(), pago = String(n.pagoEm || '').trim();
+  if (!contrato || !/^[A-Z]-\d{1,2}$/.test(medicao)) throw new Error('Diga o hospital e a medicao.');
+  if (emissao && !dataBr_(emissao)) throw new Error('Data da nota invalida (use DD/MM/AAAA).');
+  if (pago && !dataBr_(pago)) throw new Error('Data do pagamento invalida (use DD/MM/AAAA).');
+  if (!nf && !emissao && !pago) throw new Error('Preencha o numero da nota ou a data do pagamento.');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('A planilha esta ocupada. Tente de novo em alguns segundos.');
+  try {
+    const ss = SpreadsheetApp.openById(FATUR_ID);
+    const M = medicoesDe_(ss, contrato), m = M.meds.filter(function (x) { return x.numero === medicao; })[0];
+    if (!m) throw new Error('Nao achei a medicao ' + medicao + ' na aba ' + abaMedicoes_(contrato) + '.');
+    if (pago && !(nf || m.nf)) throw new Error('A medição ' + medicao + ' ainda não tem número de nota. Informe a nota antes do pagamento.');
+    if (nf) M.sh.getRange(m.linha, MED_C.nf).setValue(nf);
+    if (emissao) M.sh.getRange(m.linha, MED_C.nfEm).setValue(emissao);
+    if (pago) M.sh.getRange(m.linha, MED_C.pago).setValue(pago);
+    const o = M.sh.getRange(m.linha, 20), agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm');
+    o.setValue((String(o.getValue() || '') + ' | ' + agora + ': ' + (eu.nome || eu.email) + ' informou pela aba Relatórios'
+      + (nf ? ' a NF ' + nf : '') + (emissao ? ', emitida em ' + emissao : '') + (pago ? (nf ? ' e' : '') + ' o pagamento em ' + pago : '') + '.').replace(/^ \| /, ''));
+    // o numero da nota vai tambem para os laudos ja guardados da medicao
+    if (nf) {
+      const sh = ss.getSheetByName(ABA_NL);
+      if (sh && sh.getLastRow() > 1) {
+        const rg = sh.getRange(2, 3, sh.getLastRow() - 1, 1), col = rg.getDisplayValues();
+        const v = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues();
+        let mudou = false;
+        v.forEach(function (r, i) { if (chaveNota_(r[0], r[1]) === chaveNota_(contrato, medicao) && String(col[i][0]).trim() !== nf) { col[i][0] = nf; mudou = true; } });
+        if (mudou) rg.setNumberFormat('@').setValues(col);
+      }
+    }
+    const abertas = notasFiscaisAbrir_(ss, contrato, medicoesDe_(ss, contrato).meds);
+    return { contrato: contrato, medicao: medicao, nf: nf || m.nf, emissao: emissao || m.nfEm, pago: pago || m.pago, notasAbertas: abertas };
   } finally { lock.releaseLock(); }
 }
