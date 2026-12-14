@@ -2772,8 +2772,16 @@ const lRel = (function(){
       Object.keys(d.med).forEach(n=>{ rads[n]=1; });
       if(d.primeiro && (!primeiro || ordem(d.primeiro)<ordem(primeiro))) primeiro = d.primeiro;
       if(d.ultimo && (!ultimo || ordem(d.ultimo)>ordem(ultimo))) ultimo = d.ultimo;
+      // 14/12/2026 (pedido do Marcos): se a planilha vier uma só, com exames do pacote anterior e do
+      // bolsão atual, o fechamento sai em um documento só, com uma observação dizendo quantos laudos
+      // são de cada um. Quem separa é a data de início do bolsão na régua (pacote_inicio).
+      const pc = pacoteDe(g.chave), ini = pc && pc.inicio ? dIso(pc.inicio) : "";
+      let antes = 0, fimAntes = "";
+      if(ini) Object.keys(d.dias).forEach(x=>{ if(dIso(x) < ini){ antes += d.dias[x]; if(!fimAntes || dIso(x) > dIso(fimAntes)) fimAntes = x; } });
+      const atual = d.total - antes;
+      const dois = (antes > 0 && atual > 0) ? { antes:antes, atual:atual, ate:fimAntes, inicio:pc.inicio, rotulo:pc.rotulo || (pc.qtd ? "bolsão de "+pc.qtd+" laudos" : "bolsão atual") } : null;
       return { g:g, mod:g.mod, nome:MOD_NOME[g.mod]||g.mod, total:d.total, preco:preco, valor:d.total*preco,
-               pacote:pacote, saldo: pacote ? Math.max(0, pacote-d.total) : null,
+               pacote:pacote, saldo: pacote ? Math.max(0, pacote-(ini ? atual : d.total)) : null, dois:dois,
                principais:d.principais, outros:d.outros, qtOutros:d.qtOutros, listaOutros:listaOutros() };
     }));
     return { mods:mods, primeiro:primeiro, ultimo:ultimo, radiologistas:Object.keys(rads).length,
@@ -2816,6 +2824,9 @@ const lRel = (function(){
         + '<div style="margin-top:8px;background:'+NAVY+';background-image:'+GRADH+';padding:7px 12px;display:flex;justify-content:space-between;align-items:center;color:#fff;font-size:11px"><span style="font-weight:700">Total da medição · '+esc(siglas)+'</span>'
         + '<span style="font-variant-numeric:tabular-nums"><span style="font-weight:600;margin-right:18px">'+H.total+' laudos</span><span style="font-weight:700;font-size:13px">'+money(H.valor)+'</span></span></div>';
     const saldos = M.filter(m=>m.saldo!==null).map(m=>'<li>Saldo do pacote de '+m.pacote+' laudos de '+esc(MOD_ROT(m.mod))+' após esta medição: '+m.saldo+' laudos.</li>').join("");
+    const doisBolsoes = M.filter(m=>m.dois).map(m=>'<li><b>Observação:</b> esta medição reúne laudos de '+esc(MOD_ROT(m.mod))+' de duas autorizações de fornecimento: '
+      + m.dois.antes+' '+(m.dois.antes===1?"laudo":"laudos")+' do pacote anterior, finalizados até '+esc(m.dois.ate)+' ('+money(m.dois.antes*m.preco)+'), e '
+      + m.dois.atual+' '+(m.dois.atual===1?"laudo":"laudos")+' do '+esc(m.dois.rotulo)+', finalizados a partir de '+esc(m.dois.inicio)+' ('+money(m.dois.atual*m.preco)+').</li>').join("");
     return pagina(faixa("Fechamento de medição")
       + tiras([["Cliente",f.cliente],["Medição",f.medicao],["Período apurado",H.primeiro+" a "+H.ultimo],["Emissão",f.emissao]])
       + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:9px">'
@@ -2831,7 +2842,7 @@ const lRel = (function(){
       + '<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
       + '<li>Valores brutos, conforme proposta aceita. As retenções tributárias correm por conta da TRX, sem acréscimo na nota fiscal: a NF sai pelo valor unitário multiplicado pelo quantitativo'+(n>1?". Nota fiscal única, no valor total, somando todas as modalidades":"")+'.</li>'
       + '<li>Medição mensal, do dia 15 ao dia 14. Pagamento em até '+esc(f.prazoPg)+' contados da apresentação da nota fiscal.</li>'
-      + saldos
+      + doisBolsoes + saldos
       + '<li>Equipe de '+H.radiologistas+' médicos radiologistas com título de especialista e RQE ativo, habilitados em telerradiologia.</li></ul></div>'
       + '<div style="display:grid;grid-template-columns:1.55fr 1fr;gap:22px">'
       + '<div>'+sec("Dados do prestador")
@@ -3060,7 +3071,17 @@ const lRel = (function(){
           try{
             SEL = g; D = analisar(LINHAS, g);
             const es = entregas(), ult = es.length ? es[es.length-1] : null, p = pacoteDe(g.chave);
-            if(ult && D.total < ult[1]) diz("info", "Entrega de "+rot+" não guardada: o arquivo tem "+D.total+" exames e a última entrega já tinha "+ult[1]+".");
+            // planilha única com o pacote anterior e o bolsão atual: a entrega do dia conta só o bolsão atual
+            const iniP = p && p.inicio ? dIso(p.inicio) : ""; let doBolsao = 0;
+            if(iniP) Object.keys(D.dias).forEach(x=>{ if(dIso(x) >= iniP) doBolsao += D.dias[x]; });
+            const misto = iniP && doBolsao > 0 && doBolsao < D.total;
+            if(misto){
+              if(ult && doBolsao < ult[1]) diz("info", "Entrega de "+rot+" não guardada: o arquivo tem "+doBolsao+" exames desde "+p.inicio+" e a última entrega já tinha "+ult[1]+".");
+              else if(diasEntre(D.ultimo, em) > 5) diz("info", "Entrega de "+rot+" não guardada: o último laudo do arquivo é de "+D.ultimo+".");
+              else { await registra(em, doBolsao, parseInt(p.qtd||g.pacote,10)||0); diz("ok", "Entrega de "+em+" guardada: "+doBolsao+" de "+rot+", contados desde "+p.inicio+"."); }
+              diz("info", "A planilha de "+rot+" traz dois bolsões: "+(D.total-doBolsao)+" laudos do pacote anterior e "+doBolsao+" do bolsão atual. O fechamento para nota fiscal sai em um documento só, com essa observação; as medições seguem separadas na planilha de cobrança.");
+            }
+            else if(ult && D.total < ult[1]) diz("info", "Entrega de "+rot+" não guardada: o arquivo tem "+D.total+" exames e a última entrega já tinha "+ult[1]+".");
             else if(dIso(D.primeiro) < dIso(iniBase(g.chave))) diz("info", "Entrega de "+rot+" não guardada: o arquivo traz laudos de antes de "+iniBase(g.chave)+", início do período em curso. A medição e os laudos da nota são gravados do mesmo jeito.");
             else if(diasEntre(D.ultimo, em) > 5) diz("info", "Entrega de "+rot+" não guardada: o último laudo do arquivo é de "+D.ultimo+".");
             else { await registra(em, D.total, parseInt((p&&p.qtd)||g.pacote,10)||0); diz("ok", "Entrega de "+em+" guardada: "+D.total+" de "+rot+"."); }
