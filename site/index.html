@@ -2303,7 +2303,7 @@ const lRel = (function(){
   let LINHAS = null, GRUPOS = [], SEL = null;
   const LEGADO = "HRVJ|RM";
   const CONTRATOS = [
-    {sigla:"HRVJ", termos:["hrvj","jaguaribe","limoeiro"], cliente:"Hospital Regional do Vale do Jaguaribe (HRVJ) · ISGH", rot:{RM:"Pacote 500 RM"}, pacote:{RM:"500"}},
+    {sigla:"HRVJ", termos:["hrvj","jaguaribe","limoeiro"], cliente:"Hospital Regional do Vale do Jaguaribe (HRVJ) · ISGH", rot:{}, pacote:{}},
     {sigla:"HRI",  termos:["hri","itapipoca"], cliente:"Hospital Regional de Itapipoca (HRI) · ISGH", rot:{}, pacote:{}},
     {sigla:"HUC",  termos:["huc","universitario do ceara"], cliente:"Hospital Universitário do Ceará (HUC) · ISGH", rot:{}, pacote:{}}
   ];
@@ -2545,13 +2545,17 @@ const lRel = (function(){
 
   /* ---------- banco de entregas ---------- */
   const dIso = d => { const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(d||"").trim()); return m ? m[3]+m[2]+m[1] : ""; };
+  // 14/12/2026 (regra do Marcos): o fechamento vai do dia 15 ao dia 14, sem pacote nem bolsão. Sem
+  // pacote na régua, a entrega do dia conta o período em curso, que começa no último dia 15.
+  const iniPeriodo = d => { const i = dIso(d||hoje()); if(!i) return ""; let y=+i.slice(0,4), m=+i.slice(4,6); if(+i.slice(6,8) < 15){ m--; if(!m){ m=12; y--; } } return "15/"+String(m).padStart(2,"0")+"/"+y; };
+  const iniBase = ch => { const p = pacoteDe(ch); return (p && p.inicio) ? p.inicio : iniPeriodo(); };
   function entregas(){
     // a planilha é a fonte; o cache local só cobre a hora entre gravar e a rodada seguinte do build
     let extra=[]; try{ const c=JSON.parse(ls(KH+suf())||"null"); if(c && c.em && Date.now()-c.em < 3*3600*1000) extra=c.lista||[]; }catch(e){ extra=[]; }
     const m={};
     const fonte = (!SEL || SEL.chave===LEGADO) ? REL_ENTREGAS : (REL_ENT_GERAL[SEL.chave]||[]);
     // bolsão novo: entrega emitida antes do início dele é do pacote anterior e não serve de base
-    const p = pacoteDe(SEL ? SEL.chave : LEGADO), ini = p && p.inicio ? dIso(p.inicio) : "";
+    const ini = dIso(iniBase(SEL ? SEL.chave : LEGADO));
     fonte.concat(extra).forEach(e=>{ if(e && e[0] && e[1] && (!ini || dIso(e[0]) >= ini)) m[e[0]]=parseInt(e[1],10)||0; });
     return Object.keys(m).map(d=>[d,m[d]]).sort((a,b)=>dIso(a[0])<dIso(b[0])?-1:1);
   }
@@ -2826,7 +2830,7 @@ const lRel = (function(){
       + '<div>'+sec("Condições de faturamento")
       + '<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
       + '<li>Valores brutos, conforme proposta aceita. As retenções tributárias correm por conta da TRX, sem acréscimo na nota fiscal: a NF sai pelo valor unitário multiplicado pelo quantitativo'+(n>1?". Nota fiscal única, no valor total, somando todas as modalidades":"")+'.</li>'
-      + '<li>Medição quinzenal. Pagamento em até '+esc(f.prazoPg)+' contados da apresentação da nota fiscal.</li>'
+      + '<li>Medição mensal, do dia 15 ao dia 14. Pagamento em até '+esc(f.prazoPg)+' contados da apresentação da nota fiscal.</li>'
       + saldos
       + '<li>Equipe de '+H.radiologistas+' médicos radiologistas com título de especialista e RQE ativo, habilitados em telerradiologia.</li></ul></div>'
       + '<div style="display:grid;grid-template-columns:1.55fr 1fr;gap:22px">'
@@ -2904,12 +2908,12 @@ const lRel = (function(){
       + (md==="ACOR" ? '<div class="band" style="border-left:4px solid var(--warn,#c98a00);"><b>Angiotomografia de coronárias é um conjunto à parte da TC.</b> Tem preço próprio: confira o valor por laudo antes do fechamento. A produção só grava depois que a linha de repasse dela existir na aba Producao_Params.</div>' : '')
       + '<div class="pr-sec">Dados do relatório</div><div class="band"><div class="pr-regua">'
       + '<div><label>Cliente<br><input id="rl-cliente" style="width:100%" value="'+esc(ls("trx-rel-cliente"+suf())||D.cliente||"Hospital Regional do Vale do Jaguaribe (HRVJ) · ISGH")+'"></label></div>'
-      + '<div><label>Contrato<br><input id="rl-contrato" style="width:100%" value="'+esc((PAC&&SEL&&SEL.rot)||ls("trx-rel-contrato"+suf())||(SEL&&SEL.rot)||(leg?"Pacote 500 RM":"Contrato por produção"))+'"></label>'
-      + '<label>Medição<br><input id="rl-medicao" style="width:100%" value="'+esc(ls("trx-rel-medicao"+suf())||(leg?"1ª quinzena · A-1":"1ª medição"))+'"></label></div>'
+      + '<div><label>Contrato<br><input id="rl-contrato" style="width:100%" value="'+esc((PAC&&SEL&&SEL.rot)||(/pacote|bols/i.test(ls("trx-rel-contrato"+suf())||"")?"":ls("trx-rel-contrato"+suf()))||(SEL&&SEL.rot)||"Contrato por produção")+'"></label>'
+      + '<label>Medição<br><input id="rl-medicao" style="width:100%" value="'+esc(ls("trx-rel-medicao"+suf())||"1ª medição")+'"></label></div>'
       + '<div><label>Emissão<br><input id="rl-emissao" style="width:100%" value="'+hoje()+'"></label>'
       + '<label>Valor por laudo<br><input id="rl-preco" style="width:100%" value="'+esc(ls("trx-rel-preco"+suf())||PRECO_MOD[md]||"")+'"></label></div>'
       + '<div><label>Total da entrega anterior <span class="meta" id="rl-basequando">'+esc(baseQuando?'('+baseQuando+')':'(sem entrega guardada: até a antevéspera, pelo arquivo)')+'</span><br><input id="rl-base" type="number" style="width:100%" value="'+base+'"></label>'
-      + '<label>Pacote contratado<br><input id="rl-pacote" type="number" style="width:100%" value="'+esc((PAC&&PAC.qtd?String(PAC.qtd):"")||ls("trx-rel-pacote"+suf())||(SEL?SEL.pacote:"500"))+'"></label>'
+      + '<label>Pacote contratado (se houver)<br><input id="rl-pacote" type="number" style="width:100%" value="'+esc((PAC&&PAC.qtd?String(PAC.qtd):"")||(SEL&&SEL.pacote)||"")+'"></label>'
       + '<label>Prazo de pagamento<br><input id="rl-prazo" style="width:100%" value="'+esc(ls("trx-rel-prazo"+suf())||"10 dias")+'"></label></div>'
       + '</div></div>'
       + '<div class="pr-sec">Gerar</div><div class="band" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">'
@@ -3045,8 +3049,8 @@ const lRel = (function(){
     const s0 = SEL, d0 = D, em = hoje();
     tela();
     try{
-      try{ await confereApp(27); }
-      catch(e){ diz("erro", "A gravação automática precisa do app de Edição v27, que ainda não foi implantado. Nada foi gravado sozinho; os botões abaixo seguem funcionando."); return; }
+      try{ await confereApp(28); }
+      catch(e){ diz("erro", "A gravação automática precisa do app de Edição v28, que ainda não foi implantado. Nada foi gravado sozinho; os botões abaixo seguem funcionando."); return; }
       const sigs = []; GRUPOS.forEach(g=>{ if(sigs.indexOf(g.sigla)<0) sigs.push(g.sigla); });
       for(const sig of sigs){
         const gs = GRUPOS.filter(g=>g.sigla===sig);
@@ -3057,7 +3061,7 @@ const lRel = (function(){
             SEL = g; D = analisar(LINHAS, g);
             const es = entregas(), ult = es.length ? es[es.length-1] : null, p = pacoteDe(g.chave);
             if(ult && D.total < ult[1]) diz("info", "Entrega de "+rot+" não guardada: o arquivo tem "+D.total+" exames e a última entrega já tinha "+ult[1]+".");
-            else if(p && p.inicio && dIso(D.primeiro) < dIso(p.inicio)) diz("info", "Entrega de "+rot+" não guardada: o arquivo traz laudos de antes de "+p.inicio+", início do pacote atual.");
+            else if(dIso(D.primeiro) < dIso(iniBase(g.chave))) diz("info", "Entrega de "+rot+" não guardada: o arquivo traz laudos de antes de "+iniBase(g.chave)+", início do período em curso. A medição e os laudos da nota são gravados do mesmo jeito.");
             else if(diasEntre(D.ultimo, em) > 5) diz("info", "Entrega de "+rot+" não guardada: o último laudo do arquivo é de "+D.ultimo+".");
             else { await registra(em, D.total, parseInt((p&&p.qtd)||g.pacote,10)||0); diz("ok", "Entrega de "+em+" guardada: "+D.total+" de "+rot+"."); }
           }catch(e){ diz("erro", "Entrega de "+rot+": "+String((e&&e.message)||e)); if(/PIN|LOGIN|apelido|Sem apelido|permiss/i.test(String((e&&e.message)||e))) return; }
@@ -3075,11 +3079,15 @@ const lRel = (function(){
         }
         // 3. medição aberta do hospital
         try{
-          const porDia = {}; gs.forEach(g=>{ porDia[g.mod] = comSel(g, d=>Object.assign({}, d.dias)); });
-          const j = await posta({action:"medicaoAuto", m:{contrato:sig, parte:parteDe(sig), porDia:porDia, enviadoEm:em}}, 27);
+          const todas = laudosDaNota(sig, "01/01/2000", "31/12/2099").map(l=>({acesso:l.acesso, mod:l.mod, fim:l.fim}));
+          const j = await posta({action:"medicaoAuto", m:{contrato:sig, linhas:todas, enviadoEm:em}}, 28);
+          const txt = q => Object.keys(q||{}).filter(k=>q[k]>0).map(k=>q[k]+" de "+MOD_ROT(k)).join(", ");
           if(j.nada) diz("info", "Medição do "+sig+": "+j.motivo);
-          else { const r = j.modalidades||{}, seg = (j.seguintes||[]).map(x=>x.numero+" com "+Object.keys(x.laudos).filter(k=>x.laudos[k]>0).map(k=>x.laudos[k]+" de "+MOD_ROT(k)).join(", "));
-            diz("ok", "Medição "+j.numero+" do "+sig+(j.igual?" sem mudança: ":" registrada: ")+Object.keys(r).map(k=>r[k].laudos+" de "+MOD_ROT(k)).join(", ")+(seg.length?"; seguintes: "+seg.join("; "):"")+"."); }
+          else (j.medicoes||[]).forEach(x=>{
+            if(x.estado==="gravar") diz("ok", "Medição "+x.numero+" do "+sig+" registrada: "+txt(x.laudos)+".");
+            else if(x.estado==="igual") diz("ok", "Medição "+x.numero+" do "+sig+" sem mudança: "+txt(x.laudos)+".");
+            else diz("aviso", "Medição "+x.numero+" do "+sig+" mantida. "+x.motivo);
+          });
         }catch(e){ diz("aviso", "Medição do "+sig+": "+String((e&&e.message)||e)); }
         // 4. laudos de cada medição e linha da nota
         try{ const j = await sincNotas(sig);
