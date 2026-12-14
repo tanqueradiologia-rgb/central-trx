@@ -2301,6 +2301,8 @@ const lRel = (function(){
      HRVJ segue como sempre (chave "HRVJ|RM"); o resto exige o app de Edição v18. Instituição que
      não casar com nenhum termo abaixo entra com a sigla que veio no próprio arquivo. */
   let LINHAS = null, GRUPOS = [], SEL = null;
+  // acessos do arquivo que o app diz já estarem em nota emitida, por hospital (app v30). Saem do PDF de fechamento.
+  let JA_FAT = {};
   const LEGADO = "HRVJ|RM";
   const CONTRATOS = [
     {sigla:"HRVJ", termos:["hrvj","jaguaribe","limoeiro"], cliente:"Hospital Regional do Vale do Jaguaribe (HRVJ) · ISGH", rot:{}, pacote:{}},
@@ -2787,6 +2789,24 @@ const lRel = (function(){
     return { mods:mods, primeiro:primeiro, ultimo:ultimo, radiologistas:Object.keys(rads).length,
              total:mods.reduce((a,m)=>a+m.total,0), valor:mods.reduce((a,m)=>a+m.valor,0) };
   }
+  /* 14/12/2026: o fechamento para nota fiscal não conta laudo que já está em nota emitida (exame
+     retificado de nota anterior volta no arquivo como finalizado novo). Quem diz quais são é o app. */
+  function semJaFaturado(fn){
+    const sig = SEL && SEL.sigla, set = sig && JA_FAT[sig];
+    if(!set || !set.size || !LINHAS) return fn();
+    const cAc = Object.keys(LINHAS[0]||{}).find(x=>sem(x).indexOf("acesso")>=0), cInst = colDe(LINHAS,"Instituição");
+    if(!cAc) return fn();
+    const L0 = LINHAS, G0 = GRUPOS, S0 = SEL, D0 = D;
+    try{
+      LINHAS = L0.filter(r=>!(contratoDe(r[cInst]).sigla===sig && set.has(String(r[cAc]||"").trim())));
+      if(LINHAS.length===L0.length) return fn();
+      GRUPOS = LINHAS.length ? inventario(LINHAS) : [];
+      SEL = GRUPOS.find(g=>g.chave===S0.chave) || GRUPOS.find(g=>g.sigla===sig) || null;
+      if(!SEL) throw new Error("Todos os laudos do "+sig+" neste arquivo já estão em nota emitida. Não há o que fechar.");
+      D = analisar(LINHAS, SEL);
+      return fn();
+    } finally { LINHAS = L0; GRUPOS = G0; SEL = S0; D = D0; }
+  }
   function docFechamento(f){
     const H = hospitalFechamento(f), M = H.mods, n = M.length;
     const BK = (D.producao_socios||{}).prestador || {};
@@ -3000,7 +3020,7 @@ const lRel = (function(){
       if(!bruto.length) bruto = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:"", raw:false});
       if(!bruto.length) throw new Error("A planilha veio vazia.");
       const lim = semRepetido(bruto), linhas = lim.linhas;
-      LINHAS = linhas; GRUPOS = inventario(linhas); SEL = GRUPOS[0];
+      LINHAS = linhas; GRUPOS = inventario(linhas); SEL = GRUPOS[0]; JA_FAT = {};
       D = analisar(LINHAS, SEL);
       AUTO = null;
       tela();
@@ -3104,6 +3124,8 @@ const lRel = (function(){
           // teto de laudos de cada AF (linhas pacote da régua): a medição do bolsão para de contar nele
           const tetos = {}; gs.forEach(g=>{ const p = pacoteDe(g.chave); if(p && p.parte && p.qtd){ (tetos[p.parte] = tetos[p.parte] || {})[g.mod] = p.qtd; } });
           const j = await posta({action:"medicaoAuto", m:{contrato:sig, linhas:todas, enviadoEm:em, tetos:tetos}}, 29);
+          if(Array.isArray(j.jaFaturados) && j.jaFaturados.length){ JA_FAT[sig] = new Set(j.jaFaturados.map(String));
+            diz("info", j.jaFaturados.length+" "+(j.jaFaturados.length===1?"laudo":"laudos")+" do "+sig+" neste arquivo já "+(j.jaFaturados.length===1?"está":"estão")+" em nota emitida e "+(j.jaFaturados.length===1?"fica":"ficam")+" fora do fechamento para nota fiscal."); }
           Object.keys(j.fora||{}).forEach(k=>{ const f = j.fora[k]; diz("aviso", "O bolsão de "+f.teto+" "+MOD_ROT(k)+" do "+sig+" se esgotou. "+f.n+" laudos assinados a partir de "+brIso(f.desde)+" passam do teto e ficam fora da nota desta AF até a AF nova ser aberta. Avise o Marcos."); });
           const txt = q => Object.keys(q||{}).filter(k=>q[k]>0).map(k=>q[k]+" de "+MOD_ROT(k)).join(", ");
           if(j.nada) diz("info", "Medição do "+sig+": "+j.motivo);
@@ -3199,7 +3221,8 @@ const lRel = (function(){
         + (falhou.length ? "Não consegui guardar ("+falhou.join("; ")+"). Use o botão Guardar antes do relatório de amanhã." : "");
       tela(); msg(aviso);
       imprimir(html); });
-    $("#rl-fech").addEventListener("click", ()=>{ const f=campos(); guardaPrefs(f); imprimir(docFechamento(f)); });
+    $("#rl-fech").addEventListener("click", ()=>{ const f=campos(); guardaPrefs(f);
+      try{ imprimir(semJaFaturado(()=>docFechamento(f))); }catch(e){ const st=$("#rl-st"); if(st) st.textContent = String((e&&e.message)||e); } });
     $("#rl-guardar").addEventListener("click", async ()=>{ const em = $("#rl-emissao").value||hoje();
       const g = $("#rl-guardado"), f = campos();
       g.textContent = "Guardando na planilha…";

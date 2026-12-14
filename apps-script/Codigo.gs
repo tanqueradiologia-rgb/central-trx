@@ -1,5 +1,7 @@
 /**
- * Central TRX · Edição — v29 (14/12/2026): teto da AF. Cada pagamento sai da AF correta (Marcos): a medição
+ * Central TRX · Edição — v30 (14/12/2026): a medicaoAuto devolve os acessos do arquivo que já estão em
+ * medição com nota emitida (jaFaturados); a página tira esses laudos do PDF de fechamento.
+ * v29 (14/12/2026): teto da AF. Cada pagamento sai da AF correta (Marcos): a medição
  *   de um pacote ou bolsão para de contar no teto de laudos dele (linhas pacote da Producao_Params, que a
  *   página manda); o que passa do teto fica fora da nota e a tela avisa que falta a AF nova.
  *   v28 (14/12/2026): fechamento mensal de 15 a 14, sem pacote nem bolsão (regra do
@@ -242,7 +244,7 @@ function doPost(e) {
     else if (p.action === 'objetivoMarcar') out = objetivoMarcar(p.cred, p.o);
     else if (p.action === 'emailEnviar') out = emailEnviar(p.cred, p.m);
     else if (p.action === 'producaoLancar') out = producaoLancar(p.cred, p.dados);
-    else if (p.action === 'versao') out = { versao: 29 };
+    else if (p.action === 'versao') out = { versao: 30 };
     else if (p.action === 'medicaoAuto') out = medicaoAuto(p.cred, p.m);
     else if (p.action === 'notasSincronizar') out = notasSincronizar(p.cred, p.d);
     else if (p.action === 'notaDados') out = notaDados(p.cred, p.n);
@@ -1479,7 +1481,11 @@ function medicaoAuto(cred, m) {
       if (/^[A-Za-z]$/.test(L) && Object.keys(t).length) tetos[L.toUpperCase()] = t; });
     const plano = medicaoPorPeriodo_(M.meds, dono, linhas, tetos);
     const fora = plano.fora || {};
-    if (!plano.length) return { nada: true, fora: fora, motivo: 'Nenhum laudo do arquivo cai em medição do ' + contrato + ' ainda sem nota. Confira as datas na aba ' + abaMedicoes_(contrato) + '.' };
+    // v30: acessos do arquivo que ja estao guardados em medicao com nota emitida. A pagina tira esses
+    // laudos do PDF de fechamento, para exame retificado de nota anterior nao ser cobrado de novo.
+    const comNf = {}; M.meds.forEach(function (x) { if (x.nf) comNf[x.numero] = 1; });
+    const jaFat = []; linhas.forEach(function (l) { if (dono[l.acesso] && comNf[dono[l.acesso]] && jaFat.length < 5000) jaFat.push(l.acesso); });
+    if (!plano.length) return { nada: true, fora: fora, jaFaturados: jaFat, motivo: 'Nenhum laudo do arquivo cai em medição do ' + contrato + ' ainda sem nota. Confira as datas na aba ' + abaMedicoes_(contrato) + '.' };
     const agora = Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm'), quem = eu.nome || eu.email;
     plano.forEach(function (p) {
       if (p.estado !== 'gravar') return;
@@ -1494,7 +1500,7 @@ function medicaoAuto(cred, m) {
         + Object.keys(p.q).map(function (k) { return p.q[k] + ' de ' + k + (p.antes[k] && String(p.antes[k]) !== String(p.q[k]) ? ' (antes: ' + p.antes[k] + ')' : ''); }).join('; ')
         + (enviado ? ', relatório de ' + enviado : '') + '.').replace(/^ \| /, ''));
     });
-    return { contrato: contrato, aba: abaMedicoes_(contrato), fora: fora, medicoes: plano.map(function (p) { return { numero: p.numero, estado: p.estado, laudos: p.q, antes: p.antes, motivo: p.motivo || '' }; }) };
+    return { contrato: contrato, aba: abaMedicoes_(contrato), fora: fora, jaFaturados: jaFat, medicoes: plano.map(function (p) { return { numero: p.numero, estado: p.estado, laudos: p.q, antes: p.antes, motivo: p.motivo || '' }; }) };
   } finally { lock.releaseLock(); }
 }
 
