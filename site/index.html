@@ -2471,6 +2471,37 @@ const lRel = (function(){
      aparece finalizado mais de uma vez no mesmo hospital com a mesma descrição de exame, fica só a
      primeira finalização. Descrições diferentes no mesmo acesso (segmentos de angiotomografia, as
      duas metades do abdome total) continuam contando cada uma. Sem coluna de acesso, nada muda. */
+  /* 15/12/2026 (HRI, acesso 143338): a planilha do sistema pode trazer DOIS ESTUDOS DIFERENTES com o
+     mesmo número de acesso e a mesma descrição (no sistema eram os acessos 143338 e 143339, uma RM de
+     abdome superior e uma de pelve; a exportação repetiu o 143338 nas duas linhas). A regra do exame
+     finalizado duas vezes juntava os dois e o hospital era faturado em um exame a menos. O que separa
+     um caso do outro é a "Data de entrada no PACS": o mesmo estudo refinalizado mantém a entrada; dois
+     estudos têm entradas diferentes. Aqui, as linhas do mesmo hospital, acesso e descrição com entradas
+     diferentes no PACS viram exames separados: a primeira entrada fica com o acesso e as seguintes
+     recebem "-2", "-3", para a medição, os laudos da nota e o demonstrativo contarem cada uma. Sem a
+     coluna de entrada no PACS nada muda. Devolve os acessos separados, para a tela avisar. */
+  function separaEstudos(linhas){
+    const cAc = Object.keys(linhas[0]||{}).find(x=>sem(x).indexOf("acesso")>=0);
+    const cPacs = Object.keys(linhas[0]||{}).find(x=>sem(x)==="data de entrada no pacs");
+    if(!cAc || !cPacs) return [];
+    const cFim = colDe(linhas,"Finalizados em"), cInst = colDe(linhas,"Instituição"), cDesc = colDe(linhas,"Descrição do exame");
+    const ordT = t => { t=String(t||"").trim(); return ordem(t.slice(0,10))+t.slice(10); };
+    const grupos = {};
+    linhas.forEach(r=>{
+      const ac = String(r[cAc]||"").trim(), en = String(r[cPacs]||"").trim();
+      if(!ac || !en || !String(r[cFim]||"").trim()) return;
+      const k = sem(r[cInst])+"|"+ac+"|"+sem(r[cDesc]);
+      ((grupos[k] = grupos[k] || {})[en] = grupos[k][en] || []).push(r);
+    });
+    const separados = [];
+    Object.keys(grupos).forEach(k=>{
+      const ents = Object.keys(grupos[k]).sort((a,b)=>ordT(a)<ordT(b)?-1:1);
+      if(ents.length < 2) return;
+      ents.slice(1).forEach((en,i)=>grupos[k][en].forEach(r=>{ r[cAc] = String(r[cAc]).trim()+"-"+(i+2); }));
+      separados.push(k.split("|")[1]);
+    });
+    return separados;
+  }
   function semRepetido(linhas){
     const cAc = Object.keys(linhas[0]||{}).find(x=>sem(x).indexOf("acesso")>=0);
     if(!cAc) return {linhas:linhas, tirou:0};
@@ -3079,13 +3110,17 @@ const lRel = (function(){
       });
       if(!bruto.length) bruto = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:"", raw:false});
       if(!bruto.length) throw new Error("A planilha veio vazia.");
+      const separados = separaEstudos(bruto);
       const lim = semRepetido(bruto), linhas = lim.linhas;
       LINHAS = linhas; GRUPOS = inventario(linhas); SEL = GRUPOS[0]; JA_FAT = {};
       D = analisar(LINHAS, SEL);
       AUTO = null;
       tela();
       autoTudo();
-      if(lim.tirou){ const m=$("#rl-msg"); if(m) m.textContent = lim.tirou===1 ? "1 exame finalizado duas vezes no arquivo foi contado uma vez só." : lim.tirou+" finalizações repetidas no arquivo foram contadas uma vez só."; }
+      const notas = [];
+      if(lim.tirou) notas.push(lim.tirou===1 ? "1 exame finalizado duas vezes no arquivo foi contado uma vez só." : lim.tirou+" finalizações repetidas no arquivo foram contadas uma vez só.");
+      if(separados.length) notas.push((separados.length===1 ? "O acesso "+separados[0]+" aparece" : "Os acessos "+separados.join(", ")+" aparecem")+" em mais de um estudo, com entradas diferentes no PACS: cada estudo foi contado como um exame.");
+      if(notas.length){ const m=$("#rl-msg"); if(m) m.textContent = notas.join(" "); }
     }catch(e){
       if(st) st.textContent = String((e&&e.message)||e);
       else alert(String((e&&e.message)||e));
