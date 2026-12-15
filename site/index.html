@@ -2789,7 +2789,9 @@ const lRel = (function(){
   }
   function docFechamento(f){
     const H = hospitalFechamento(f), M = H.mods, n = M.length;
-    const BK = (D.producao_socios||{}).prestador || {};
+    // 15/12/2026: aqui dentro D é a análise do arquivo lido; os dados da Central estão em window.CENTRAL.
+    // Com D, a conta bancária nunca era achada e o fechamento saía com "Pendente".
+    const BK = ((window.CENTRAL||{}).producao_socios||{}).prestador || {};
     const par = (k,v) => '<div style="display:flex;gap:8px;margin-bottom:3px"><div style="font-family:'+CS+';font-size:9px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:'+TXT2+';width:88px;flex-shrink:0;padding-top:2px">'+esc(k)+'</div><div style="font-size:11px;line-height:1.4">'+esc(v)+'</div></div>';
     const nomes = M.map(m=>m.nome);
     const lista = nomes.length>1 ? nomes.slice(0,-1).join(", ")+" e "+nomes[nomes.length-1] : (nomes[0]||"");
