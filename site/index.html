@@ -2498,9 +2498,17 @@ const lRel = (function(){
       const ents = Object.keys(grupos[k]).sort((a,b)=>ordT(a)<ordT(b)?-1:1);
       if(ents.length < 2) return;
       ents.slice(1).forEach((en,i)=>grupos[k][en].forEach(r=>{ r[cAc] = String(r[cAc]).trim()+"-"+(i+2); }));
-      separados.push(k.split("|")[1]);
+      const r0 = grupos[k][ents[0]][0];
+      separados.push({acesso:k.split("|")[1], sigla:contratoDe(r0[cInst]).sigla, desc:String(r0[cDesc]||"").trim(), n:ents.length});
     });
     return separados;
+  }
+  // estudos separados no arquivo lido e a observação que o fechamento leva sobre eles (a tela deixa ajustar o texto)
+  let SEPAR = [], OBS_TXT = {};
+  function obsSeparados(sig){
+    const it = SEPAR.filter(x=>x.sigla===sig); if(!it.length) return "";
+    const nome = d => { d = String(d||"").replace(/\s+\d{6,}\s*$/,"").toLowerCase(); return d.replace(/^ressonancia magnetica/,"RM de").replace(/^tomografia computadorizada/,"TC de").replace(/abdomen/,"abdome"); };
+    return it.map(x=>"na planilha do hospital, o acesso "+x.acesso+" aparece em "+(x.n===2?"dois":x.n)+" estudos com a mesma descrição ("+nome(x.desc)+"). Os laudos mostram exames diferentes e, por isso, "+(x.n===2?"os dois":"todos")+" foram faturados.").join(" ");
   }
   function semRepetido(linhas){
     const cAc = Object.keys(linhas[0]||{}).find(x=>sem(x).indexOf("acesso")>=0);
@@ -2879,6 +2887,7 @@ const lRel = (function(){
       + '<li>Valores brutos, conforme proposta aceita. As retenções tributárias correm por conta da TRX, sem acréscimo na nota fiscal: a NF sai pelo valor unitário multiplicado pelo quantitativo'+(n>1?". Nota fiscal única, no valor total, somando todas as modalidades":"")+'.</li>'
       + '<li>Medição mensal, do dia 15 ao dia 14. Pagamento em até '+esc(f.prazoPg)+' contados da apresentação da nota fiscal.</li>'
       + doisBolsoes + saldos
+      + (f.obs ? '<li><b>Observação:</b> '+esc(f.obs)+'</li>' : '')
       + '<li>Equipe de '+H.radiologistas+' médicos radiologistas com título de especialista e RQE ativo, habilitados em telerradiologia.</li></ul></div>'
       + '<div style="display:grid;grid-template-columns:1.55fr 1fr;gap:22px">'
       + '<div>'+sec("Dados do prestador")
@@ -2992,6 +3001,7 @@ const lRel = (function(){
     f.clienteHosp = f.cliente || (SEL && SEL.cliente) || "";
     f.pacote = parseInt(g("rl-pacote"),10) || 0;
     f.prazoPg = g("rl-prazo").trim() || "10 dias";
+    f.obs = g("rl-obs").trim();
     f.mod = D.modalidade==="MR" ? "RM" : D.modalidade;
     f.modNome = MOD_NOME[f.mod] || f.mod;
     return f;
@@ -3037,7 +3047,9 @@ const lRel = (function(){
       + '<div><label>Total da entrega anterior <span class="meta" id="rl-basequando">'+esc(baseQuando?'('+baseQuando+')':'(sem entrega guardada: até a antevéspera, pelo arquivo)')+'</span><br><input id="rl-base" type="number" style="width:100%" value="'+base+'"></label>'
       + '<label>Pacote contratado (se houver)<br><input id="rl-pacote" type="number" style="width:100%" value="'+esc((PAC&&PAC.qtd?String(PAC.qtd):"")||(SEL&&SEL.pacote)||"")+'"></label>'
       + '<label>Prazo de pagamento<br><input id="rl-prazo" style="width:100%" value="'+esc(ls("trx-rel-prazo"+suf())||"10 dias")+'"></label></div>'
-      + '</div></div>'
+      + '</div>'
+      + (obsSeparados(sig) ? '<div style="margin-top:10px"><label>Observação que sai no fim do fechamento para nota fiscal (pode ajustar o texto)<br><textarea id="rl-obs" rows="3" style="width:100%">'+esc(OBS_TXT[sig]!==undefined ? OBS_TXT[sig] : obsSeparados(sig))+'</textarea></label></div>' : '')
+      + '</div>'
       + '<div class="pr-sec">Gerar</div><div class="band" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">'
       + '<button type="button" id="rl-diario">Relatório diário do '+esc(sig)+(gruposDoHospital().length>1?' (todas as modalidades)':'')+'</button>'
       + '<button type="button" id="rl-fech">Fechamento para nota fiscal do '+esc(sig)+(gruposDoHospital().length>1?' (todas as modalidades)':'')+'</button>'
@@ -3110,7 +3122,7 @@ const lRel = (function(){
       });
       if(!bruto.length) bruto = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:"", raw:false});
       if(!bruto.length) throw new Error("A planilha veio vazia.");
-      const separados = separaEstudos(bruto);
+      const separados = separaEstudos(bruto); SEPAR = separados; OBS_TXT = {};
       const lim = semRepetido(bruto), linhas = lim.linhas;
       LINHAS = linhas; GRUPOS = inventario(linhas); SEL = GRUPOS[0]; JA_FAT = {};
       D = analisar(LINHAS, SEL);
@@ -3119,7 +3131,7 @@ const lRel = (function(){
       autoTudo();
       const notas = [];
       if(lim.tirou) notas.push(lim.tirou===1 ? "1 exame finalizado duas vezes no arquivo foi contado uma vez só." : lim.tirou+" finalizações repetidas no arquivo foram contadas uma vez só.");
-      if(separados.length) notas.push((separados.length===1 ? "O acesso "+separados[0]+" aparece" : "Os acessos "+separados.join(", ")+" aparecem")+" em mais de um estudo, com entradas diferentes no PACS: cada estudo foi contado como um exame.");
+      if(separados.length) notas.push((separados.length===1 ? "O acesso "+separados[0].acesso+" aparece" : "Os acessos "+separados.map(x=>x.acesso).join(", ")+" aparecem")+" em mais de um estudo, com entradas diferentes no PACS: cada estudo foi contado como um exame.");
       if(notas.length){ const m=$("#rl-msg"); if(m) m.textContent = notas.join(" "); }
     }catch(e){
       if(st) st.textContent = String((e&&e.message)||e);
@@ -3315,6 +3327,7 @@ const lRel = (function(){
         + (falhou.length ? "Não consegui guardar ("+falhou.join("; ")+"). Use o botão Guardar antes do relatório de amanhã." : "");
       tela(); msg(aviso);
       imprimir(html); });
+    if($("#rl-obs")) $("#rl-obs").addEventListener("input", ()=>{ OBS_TXT[(SEL&&SEL.sigla)||"HRVJ"] = $("#rl-obs").value; });
     $("#rl-fech").addEventListener("click", ()=>{ const f=campos(); guardaPrefs(f);
       if(!dIso(f.emissao)){ msg("A data de emissão precisa estar no formato DD/MM/AAAA."); return; }
       try{ const r = fechamentoDaMedicao(f); msg(r.aviso); imprimir(r.html); }
