@@ -2611,11 +2611,14 @@ const lRel = (function(){
     try{ localStorage.setItem(CK, JSON.stringify(c)); }catch(e){}
     return j;
   }
-  async function registra(data,total,pacote){
+  // g: conjunto (hospital e modalidade) da entrega; sem ele, vale o que está selecionado na tela.
+  // 15/12/2026: a gravação não troca mais a seleção da tela enquanto espera a planilha responder.
+  async function registra(data,total,pacote,g){
+    const s = g || SEL, sx = (s && s.chave!==LEGADO) ? "-"+s.chave : "";
     const j = await posta({action:"entregaGuardar", e:{emissao:data, total:parseInt(total,10)||0, pacote:pacote||0,
-      contrato:(SEL?SEL.sigla:"HRVJ"), modalidade:(SEL?SEL.mod:"RM")}});
-    ls(KH+suf(), JSON.stringify({em:Date.now(), lista:j.entregas||[]}));
-    ls(KB+suf(), String(total)); ls(KB+suf()+"-data", data);
+      contrato:(s?s.sigla:"HRVJ"), modalidade:(s?s.mod:"RM")}});
+    ls(KH+sx, JSON.stringify({em:Date.now(), lista:j.entregas||[]}));
+    ls(KB+sx, String(total)); ls(KB+sx+"-data", data);
     return j;
   }
 
@@ -2855,6 +2858,63 @@ const lRel = (function(){
       + assina(f.emissao) + '</div>' + rodape("Documento de fechamento para emissão de nota fiscal"));
   }
 
+  /* 15/12/2026: O FECHAMENTO PARA NOTA FISCAL SAI PELA MEDIÇÃO, NÃO PELO ARQUIVO INTEIRO. No primeiro
+     fechamento de 15 a 14 a planilha do dia trazia laudos assinados no dia 15, que são da medição
+     seguinte: a planilha de cobrança separava, o PDF não, e os dois números não batiam. Quem diz o
+     período de cada medição é a planilha de cobrança (o app devolve o fim de cada uma quando a
+     planilha é lida). Entram os laudos assinados em medição já fechada (fim até a data de emissão)
+     e ainda sem nota. Ficam de fora: laudo de período que já tem nota, laudo da medição em curso
+     e laudo que o app diz já estar em nota emitida (retificado; app v30). Sem a resposta do app,
+     ou quando nada do arquivo é de medição fechada, o documento sai com o arquivo inteiro, como antes. */
+  let JA_FAT = {};
+  function recorteFech(sig, emissao){
+    const N = AUTO && AUTO.notas && AUTO.notas[sig];
+    const meds = ((N||{}).medicoes||[]).filter(m=>m.fim).slice().sort((a,b)=>a.fim<b.fim?-1:a.fim>b.fim?1:0);
+    const ja = JA_FAT[sig] || new Set(), em = dIso(emissao) || dIso(hoje());
+    if(!LINHAS || (!meds.length && !ja.size)) return null;
+    const cFim = colDe(LINHAS,"Finalizados em"), cInst = colDe(LINHAS,"Instituição");
+    const cAc = Object.keys(LINHAS[0]||{}).find(x=>sem(x).indexOf("acesso")>=0);
+    const doH = l => String(l[cFim]||"").trim() && contratoDe(l[cInst]).sigla===sig;
+    const eJa = l => !!cAc && ja.has(String(l[cAc]||"").trim());
+    const r = {linhas:[], curso:0, comNota:0, jaFat:0, meds:{}, ate:"", dentro:0};
+    LINHAS.forEach(l=>{
+      if(!doH(l)){ r.linhas.push(l); return; }
+      if(eJa(l)){ r.jaFat++; return; }
+      if(!meds.length){ r.linhas.push(l); return; }
+      const d = dIso(String(l[cFim]).trim().slice(0,10)), m = meds.find(x=>d <= x.fim);
+      if(!m || m.fim > em){ r.curso++; return; }
+      if(m.nf){ r.comNota++; return; }
+      r.meds[m.numero] = (r.meds[m.numero]||0)+1; r.dentro++; if(m.fim > r.ate) r.ate = m.fim;
+      r.linhas.push(l);
+    });
+    // nada do arquivo é de medição fechada e sem nota (fechamento no meio do período): vale o arquivo, menos o que já está em nota emitida
+    if(meds.length && !r.dentro){
+      if(!r.jaFat) return null;
+      return {linhas:LINHAS.filter(l=>!(doH(l) && eJa(l))), curso:0, comNota:0, jaFat:r.jaFat, meds:{}, ate:"", dentro:0};
+    }
+    return (r.curso + r.comNota + r.jaFat) ? r : null;
+  }
+  // monta o documento com o recorte e devolve também o aviso que a tela mostra
+  function fechamentoDaMedicao(f){
+    const sig = (SEL && SEL.sigla) || "HRVJ", R = recorteFech(sig, f.emissao);
+    if(!R) return {html:docFechamento(f), aviso:""};
+    const L0 = LINHAS, G0 = GRUPOS, S0 = SEL, D0 = D;
+    try{
+      LINHAS = R.linhas; GRUPOS = LINHAS.length ? inventario(LINHAS) : [];
+      SEL = GRUPOS.find(g=>g.chave===S0.chave) || GRUPOS.find(g=>g.sigla===sig) || null;
+      if(!SEL) throw new Error("Todos os laudos do "+sig+" neste arquivo já estão em nota emitida. Não há o que fechar.");
+      D = analisar(LINHAS, SEL);
+      // os campos da tela são da modalidade selecionada; se ela saiu do recorte, valem os valores guardados de cada uma
+      const f2 = SEL.chave===S0.chave ? f : Object.assign({}, f, {chaveSel:""});
+      const nums = Object.keys(R.meds), pl = n => n===1 ? "laudo" : "laudos", partes = [];
+      if(R.curso) partes.push(R.curso+" "+pl(R.curso)+" da medição em curso"+(R.ate?", "+(R.curso===1?"assinado":"assinados")+" depois de "+brIso(R.ate):""));
+      if(R.comNota) partes.push(R.comNota+" "+pl(R.comNota)+" de período que já tem nota");
+      if(R.jaFat) partes.push(R.jaFat+" "+pl(R.jaFat)+" que já "+(R.jaFat===1?"está":"estão")+" em nota emitida");
+      const aviso = "Fechamento do "+sig+(nums.length?" pela medição "+nums.join(" e ")+", com "+R.dentro+" "+pl(R.dentro):"")+". Ficaram de fora: "+partes.join("; ")+".";
+      return {html:docFechamento(f2), aviso:aviso};
+    } finally { LINHAS = L0; GRUPOS = G0; SEL = S0; D = D0; }
+  }
+
   function imprimir(html){
     let box = document.getElementById("rel-doc");
     if(!box){ box = document.createElement("div"); box.id="rel-doc"; document.body.appendChild(box); }
@@ -3002,7 +3062,7 @@ const lRel = (function(){
       if(!bruto.length) bruto = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:"", raw:false});
       if(!bruto.length) throw new Error("A planilha veio vazia.");
       const lim = semRepetido(bruto), linhas = lim.linhas;
-      LINHAS = linhas; GRUPOS = inventario(linhas); SEL = GRUPOS[0];
+      LINHAS = linhas; GRUPOS = inventario(linhas); SEL = GRUPOS[0]; JA_FAT = {};
       D = analisar(LINHAS, SEL);
       AUTO = null;
       tela();
@@ -3059,7 +3119,7 @@ const lRel = (function(){
     autoRodando = true;
     const A = AUTO = {itens:[], notas:{}, rodando:true};
     const diz = (tipo,t) => { A.itens.push([tipo,t]); if(AUTO===A) pintaAuto(); };
-    const s0 = SEL, d0 = D, em = hoje();
+    const em = hoje();
     tela();
     try{
       try{ await confereApp(29); }
@@ -3071,8 +3131,9 @@ const lRel = (function(){
         for(const g of gs){
           const rot = sig+" "+MOD_ROT(g.mod);
           try{
-            SEL = g; D = analisar(LINHAS, g);
-            const es = entregas(), ult = es.length ? es[es.length-1] : null, p = pacoteDe(g.chave);
+            // a conta é feita de uma vez, sem deixar a seleção da tela trocada durante a gravação
+            const c = comSel(g, d=>({d:d, es:entregas()})), D = c.d;
+            const es = c.es, ult = es.length ? es[es.length-1] : null, p = pacoteDe(g.chave);
             // planilha única com o pacote anterior e o bolsão atual: a entrega do dia conta só o bolsão atual
             const iniP = p && p.inicio ? dIso(p.inicio) : ""; let doBolsao = 0;
             if(iniP) Object.keys(D.dias).forEach(x=>{ if(dIso(x) >= iniP) doBolsao += D.dias[x]; });
@@ -3080,15 +3141,14 @@ const lRel = (function(){
             if(misto){
               if(ult && doBolsao < ult[1]) diz("info", "Entrega de "+rot+" não guardada: o arquivo tem "+doBolsao+" exames desde "+p.inicio+" e a última entrega já tinha "+ult[1]+".");
               else if(diasEntre(D.ultimo, em) > 5) diz("info", "Entrega de "+rot+" não guardada: o último laudo do arquivo é de "+D.ultimo+".");
-              else { await registra(em, doBolsao, parseInt(p.qtd||g.pacote,10)||0); diz("ok", "Entrega de "+em+" guardada: "+doBolsao+" de "+rot+", contados desde "+p.inicio+"."); }
+              else { await registra(em, doBolsao, parseInt(p.qtd||g.pacote,10)||0, g); diz("ok", "Entrega de "+em+" guardada: "+doBolsao+" de "+rot+", contados desde "+p.inicio+"."); }
               diz("info", "A planilha de "+rot+" traz dois bolsões: "+(D.total-doBolsao)+" laudos do pacote anterior e "+doBolsao+" do bolsão atual. O fechamento para nota fiscal sai em um documento só, com essa observação; as medições seguem separadas na planilha de cobrança.");
             }
             else if(ult && D.total < ult[1]) diz("info", "Entrega de "+rot+" não guardada: o arquivo tem "+D.total+" exames e a última entrega já tinha "+ult[1]+".");
             else if(dIso(D.primeiro) < dIso(iniBase(g.chave))) diz("info", "Entrega de "+rot+" não guardada: o arquivo traz laudos de antes de "+iniBase(g.chave)+", início do período em curso. A medição e os laudos da nota são gravados do mesmo jeito.");
             else if(diasEntre(D.ultimo, em) > 5) diz("info", "Entrega de "+rot+" não guardada: o último laudo do arquivo é de "+D.ultimo+".");
-            else { await registra(em, D.total, parseInt((p&&p.qtd)||g.pacote,10)||0); diz("ok", "Entrega de "+em+" guardada: "+D.total+" de "+rot+"."); }
+            else { await registra(em, D.total, parseInt((p&&p.qtd)||g.pacote,10)||0, g); diz("ok", "Entrega de "+em+" guardada: "+D.total+" de "+rot+"."); }
           }catch(e){ diz("erro", "Entrega de "+rot+": "+String((e&&e.message)||e)); if(/PIN|LOGIN|apelido|Sem apelido|permiss/i.test(String((e&&e.message)||e))) return; }
-          finally{ SEL = s0; D = d0; }
         }
         // 2. produção por médico, pelo mês da assinatura
         for(const g of gs){
@@ -3107,6 +3167,8 @@ const lRel = (function(){
           const tetos = {}; gs.forEach(g=>{ const p = pacoteDe(g.chave); if(p && p.parte && p.qtd){ (tetos[p.parte] = tetos[p.parte] || {})[g.mod] = p.qtd; } });
           const j = await posta({action:"medicaoAuto", m:{contrato:sig, linhas:todas, enviadoEm:em, tetos:tetos}}, 29);
           Object.keys(j.fora||{}).forEach(k=>{ const f = j.fora[k]; diz("aviso", "O bolsão de "+f.teto+" "+MOD_ROT(k)+" do "+sig+" se esgotou. "+f.n+" laudos assinados a partir de "+brIso(f.desde)+" passam do teto e ficam fora da nota desta AF até a AF nova ser aberta. Avise o Marcos."); });
+          // app v30 em diante: acessos do arquivo que já estão em nota emitida; saem do fechamento para nota fiscal
+          if(Array.isArray(j.jaFaturados) && j.jaFaturados.length) JA_FAT[sig] = new Set(j.jaFaturados.map(String));
           const txt = q => Object.keys(q||{}).filter(k=>q[k]>0).map(k=>q[k]+" de "+MOD_ROT(k)).join(", ");
           if(j.nada) diz("info", "Medição do "+sig+": "+j.motivo);
           else (j.medicoes||[]).forEach(x=>{
@@ -3126,7 +3188,7 @@ const lRel = (function(){
         }catch(e){ diz("aviso", "Laudos das notas do "+sig+": "+String((e&&e.message)||e)); }
       }
       demoNotas = null; demoTela();
-    }finally{ A.rodando = false; autoRodando = false; SEL = s0; D = d0; if(AUTO===A) pintaAuto(); }
+    }finally{ A.rodando = false; autoRodando = false; if(AUTO===A) pintaAuto(); }
   }
   function autoBox(){
     const A = AUTO; if(!A) return '';
@@ -3189,19 +3251,21 @@ const lRel = (function(){
       if(!dIso(f.emissao)){ msg("A data de emissão precisa estar no formato DD/MM/AAAA."); return; }
       const H = hospitalDiario(f), html = docDiario(f);
       bt.disabled = true; msg("Guardando as entregas na planilha…");
-      const ok=[], pulou=[], falhou=[]; const s0 = SEL, d0 = D;
+      const ok=[], pulou=[], falhou=[];
       for(const m of H.mods){
         if(m.parcial){ pulou.push(m.mod); continue; }
-        try{ SEL = m.g; await registra(f.emissao, m.total, (m.g.chave===f.chaveSel ? f.pacote : parseInt(m.g.pacote,10)||0)); ok.push(m.mod+" "+m.total); }
+        try{ await registra(f.emissao, m.total, (m.g.chave===f.chaveSel ? f.pacote : parseInt(m.g.pacote,10)||0), m.g); ok.push(m.mod+" "+m.total); }
         catch(e){ falhou.push(m.mod+": "+String((e&&e.message)||e)); if(/PIN|LOGIN|apelido/i.test(String((e&&e.message)||e))) break; }
-        finally{ SEL = s0; D = d0; }
       }
       const aviso = (ok.length ? "Entrega de "+f.emissao+" guardada ("+ok.join(", ")+"). " : "")
         + (pulou.length ? "Não guardei "+pulou.join(", ")+": o arquivo parece parcial. " : "")
         + (falhou.length ? "Não consegui guardar ("+falhou.join("; ")+"). Use o botão Guardar antes do relatório de amanhã." : "");
       tela(); msg(aviso);
       imprimir(html); });
-    $("#rl-fech").addEventListener("click", ()=>{ const f=campos(); guardaPrefs(f); imprimir(docFechamento(f)); });
+    $("#rl-fech").addEventListener("click", ()=>{ const f=campos(); guardaPrefs(f);
+      if(!dIso(f.emissao)){ msg("A data de emissão precisa estar no formato DD/MM/AAAA."); return; }
+      try{ const r = fechamentoDaMedicao(f); msg(r.aviso); imprimir(r.html); }
+      catch(e){ msg(String((e&&e.message)||e)); } });
     $("#rl-guardar").addEventListener("click", async ()=>{ const em = $("#rl-emissao").value||hoje();
       const g = $("#rl-guardado"), f = campos();
       g.textContent = "Guardando na planilha…";
