@@ -2832,18 +2832,18 @@ const lRel = (function(){
     const doisBolsoes = M.filter(m=>m.dois).map(m=>'<li><b>Observação:</b> esta medição reúne laudos de '+esc(MOD_ROT(m.mod))+' de duas autorizações de fornecimento: '
       + m.dois.antes+' '+(m.dois.antes===1?"laudo":"laudos")+' do pacote anterior, finalizados até '+esc(m.dois.ate)+' ('+money(m.dois.antes*m.preco)+'), e '
       + m.dois.atual+' '+(m.dois.atual===1?"laudo":"laudos")+' do '+esc(m.dois.rotulo)+', finalizados a partir de '+esc(m.dois.inicio)+' ('+money(m.dois.atual*m.preco)+').</li>').join("");
-    return pagina(faixa("Fechamento de medição")
+    const topo = faixa("Fechamento de medição")
       + tiras([["Cliente",f.cliente],["Medição",f.medicao],["Período apurado",H.primeiro+" a "+H.ultimo],["Emissão",f.emissao]])
-      + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:9px">'
-      + '<div>'+sec("Resumo da medição")+'<p style="margin:0;font-size:11px;line-height:1.5;text-align:left;hyphens:auto">Fechamento do período de execução dos laudos de '+esc(lista)+' do hospital. Todos os exames abaixo foram finalizados, assinados com certificado digital ICP-Brasil e devolvidos ao sistema de laudos da unidade dentro do período apurado.</p></div>'
+      + '<div style="flex-grow:1;padding:14px 48px 0;display:flex;flex-direction:column;gap:9px">';
+    const parte1 = '<div>'+sec("Resumo da medição")+'<p style="margin:0;font-size:11px;line-height:1.5;text-align:left;hyphens:auto">Fechamento do período de execução dos laudos de '+esc(lista)+' do hospital. Todos os exames abaixo foram finalizados, assinados com certificado digital ICP-Brasil e devolvidos ao sistema de laudos da unidade dentro do período apurado.</p></div>'
       + '<div style="background:'+NAVY+';background-image:'+GRAD+';border-radius:6px;padding:13px 22px;display:flex;align-items:center;gap:22px"><div style="flex-shrink:0">'
       + kick("Valor total a faturar",CIANO,"9px","0.14em")
       + '<div style="margin-top:2px;font-size:36px;font-weight:700;line-height:1;color:#fff;font-variant-numeric:tabular-nums">'+money(H.valor)+'</div>'
       + (n>1 ? '<div style="margin-top:3px;font-size:11px;color:#cfe1ee">'+H.total+' laudos no período</div>' : '') + '</div>'
       + '<div style="margin-left:auto;display:flex;gap:'+(n>1?"14px":"22px")+';text-align:right">' + direita + '</div></div>'
       + cartoes([[siglas, n>1?"Modalidades":"Modalidade"],[f.contratoRot,"Contrato"],["ICP-Brasil","Assinatura dos laudos"],[f.prazoPg,"Prazo de pagamento"]])
-      + '<div>'+sec("Composição do faturamento por tipo de exame")+composicao+'</div>'
-      + '<div>'+sec("Condições de faturamento")
+      + '<div>'+sec("Composição do faturamento por tipo de exame")+composicao+'</div>';
+    const parte2 = '<div>'+sec("Condições de faturamento")
       + '<ul style="margin:0;padding-left:16px;font-size:10.5px;line-height:1.5">'
       + '<li>Valores brutos, conforme proposta aceita. As retenções tributárias correm por conta da TRX, sem acréscimo na nota fiscal: a NF sai pelo valor unitário multiplicado pelo quantitativo'+(n>1?". Nota fiscal única, no valor total, somando todas as modalidades":"")+'.</li>'
       + '<li>Medição mensal, do dia 15 ao dia 14. Pagamento em até '+esc(f.prazoPg)+' contados da apresentação da nota fiscal.</li>'
@@ -2854,8 +2854,14 @@ const lRel = (function(){
       + par("Razão social","TRX DIGNOSTICO DIGITAL LTDA")+par("CNPJ","39.686.707/0001-39")
       + par("Endereço","ST SHN Quadra 2, Bloco F, Ed. Executive Office Tower, Sala 1325 Parte 28, Asa Norte, Brasília/DF, CEP 70.702-060")
       + par("Contato","(61) 99892-7044 · tanqueradiologia@gmail.com")+'</div>'
-      + '<div>'+sec("Dados bancários")+(BK.banco||BK.conta ? par("Banco",BK.banco||"—")+par("Agência",BK.agencia||"—")+par("Conta corrente",BK.conta||"—")+par("Favorecido",BK.favorecido||"TRX DIGNOSTICO DIGITAL LTDA") : par("Pendente","preencher as chaves prestador_banco, prestador_agencia, prestador_conta e prestador_favorecido na aba Producao_Params"))+'</div></div>'
-      + assina(f.emissao) + '</div>' + rodape("Documento de fechamento para emissão de nota fiscal"));
+      + '<div>'+sec("Dados bancários")+(BK.banco||BK.conta ? par("Banco",BK.banco||"—")+par("Agência",BK.agencia||"—")+par("Conta corrente",BK.conta||"—")+par("Favorecido",BK.favorecido||"TRX DIGNOSTICO DIGITAL LTDA") : par("Pendente","preencher as chaves prestador_banco, prestador_agencia, prestador_conta e prestador_favorecido na aba Producao_Params"))+'</div></div>';
+    /* 15/12/2026: com duas modalidades e muitos tipos de exame (HRI, RM e TC) o conteúdo passava da
+       folha e o fim era cortado, sem segunda folha. Quando não cabe em uma, o documento sai em duas:
+       valores e composição na primeira; condições, prestador, conta bancária e assinatura na segunda. */
+    const NOTA = "Documento de fechamento para emissão de nota fiscal", fim = assina(f.emissao) + '</div>';
+    const uma = pagina(topo + parte1 + parte2 + fim + rodape(NOTA));
+    if(cabeNaFolha(uma)) return uma;
+    return pagina(topo + parte1 + '</div>' + rodape(NOTA+" · folha 1 de 2")) + pagina(topo + parte2 + fim + rodape(NOTA+" · folha 2 de 2"));
   }
 
   /* 15/12/2026: O FECHAMENTO PARA NOTA FISCAL SAI PELA MEDIÇÃO, NÃO PELO ARQUIVO INTEIRO. No primeiro
@@ -2915,6 +2921,18 @@ const lRel = (function(){
     } finally { LINHAS = L0; GRUPOS = G0; SEL = S0; D = D0; }
   }
 
+  // mede o documento fora da tela, com as mesmas regras da impressão, e diz se nenhuma folha passa da altura do A4
+  function cabeNaFolha(html){
+    let box = document.getElementById("rel-doc");
+    if(!box){ box = document.createElement("div"); box.id="rel-doc"; document.body.appendChild(box); }
+    const antes = box.innerHTML, st = box.getAttribute("style");
+    try{
+      box.setAttribute("style","display:block !important;position:absolute;left:-10000px;top:0;visibility:hidden");
+      box.innerHTML = html;
+      return Array.prototype.every.call(box.querySelectorAll(".rel-pag"), p => p.scrollHeight <= p.clientHeight + 1);
+    }catch(e){ return true; }
+    finally{ box.innerHTML = antes; if(st===null) box.removeAttribute("style"); else box.setAttribute("style", st); }
+  }
   function imprimir(html){
     let box = document.getElementById("rel-doc");
     if(!box){ box = document.createElement("div"); box.id="rel-doc"; document.body.appendChild(box); }
