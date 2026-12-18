@@ -3458,9 +3458,73 @@ const lRel = (function(){
   const box = () => $("#rel-demo");
   const pct = x => (Number(x||0)*100).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})+"%";
   const dataSo = t => String(t||"").slice(0,10);
+  /* Nota única na troca de autorização (18/12/2026, regra do Marcos): o HRVJ não divide mais o
+     relatório pelo bolsão. Quando a última medição de uma parte e a primeira da parte seguinte
+     estão na mesma situação de nota (as duas sem número ou as duas com o mesmo), a lista oferece
+     as duas somadas num demonstrativo só. As medições separadas continuam na lista. */
+  const medParte = n => String(n.medicao||"").split("-")[0], medNum = n => +String(n.medicao||"").split("-")[1] || 0;
+  function demoJuntas(ns){
+    const out = ns.filter(n=>!n.partes), por = {};
+    out.forEach(n=>{ (por[n.contrato] = por[n.contrato] || []).push(n); });
+    Object.keys(por).forEach(c=>{ const l = por[c], letras = [...new Set(l.map(medParte))].sort();
+      for(let i=0;i<letras.length-1;i++){
+        const a = l.filter(n=>medParte(n)===letras[i]).sort((x,y)=>medNum(y)-medNum(x))[0];
+        const b = l.find(n=>medParte(n)===letras[i+1] && medNum(n)===1);
+        if(!a || !b || String(a.nf||"")!==String(b.nf||"")) continue;
+        const med = {}; [a,b].forEach(n=>(n.medicos||[]).forEach(x=>{ const m = med[x.nome] = med[x.nome] || {nome:x.nome, laudos:0, socio:x.socio}; m.laudos += x.laudos; }));
+        const j = {contrato:c, medicao:a.medicao+" e "+b.medicao, partes:[a.medicao,b.medicao], nf:a.nf||"", emissao:a.emissao||b.emissao||"",
+          laudos:a.laudos+b.laudos, medicos:Object.keys(med).map(k=>med[k]).sort((x,y)=>y.laudos-x.laudos)};
+        if(a.recebida!==undefined && b.recebida!==undefined) j.recebida = a.recebida && b.recebida ? b.recebida : "";
+        out.splice(Math.min(out.indexOf(a), out.indexOf(b)), 0, j);
+      }
+    });
+    return out;
+  }
+  const r2d = x => Math.round(x*100)/100;
+  // Soma as respostas do app para as medições de uma nota única. Tudo é linear por laudo.
+  function demoSoma(js, rotulo){
+    const Ns = js.map(j=>j.nota), fis = Ns.filter(n=>n.temFiscal), base = fis.length ? fis : Ns;
+    const sm = (l,k) => r2d(l.reduce((a,n)=>a+(Number(n[k])||0),0));
+    const ord = t => { const m = /^(\d{2})\/(\d{2})\/(\d{4})(.*)$/.exec(String(t||"")); return m ? m[3]+m[2]+m[1]+m[4] : String(t||""); };
+    const pri = Ns[0], f0 = fis[0] || {};
+    const N = Object.assign({}, pri, {medicao:rotulo, nf:f0.nf||pri.nf||"", emissao:f0.emissao||"", competencia:f0.competencia||"", chave:f0.chave||"",
+      tomador:f0.tomador||pri.tomador||"", cnpjTomador:f0.cnpjTomador||pri.cnpjTomador||"", servico:f0.servico||"",
+      laudos:sm(Ns,"laudos"), valorLaudos:sm(Ns,"valorLaudos"), bruto:fis.length ? sm(fis,"bruto") : sm(Ns,"valorLaudos"),
+      irrf:fis.length?sm(fis,"irrf"):null, csrf:fis.length?sm(fis,"csrf"):null, iss:fis.length?sm(fis,"iss"):null, liquido:fis.length?sm(fis,"liquido"):null,
+      issRetido:fis.length?!!f0.issRetido:null, temFiscal:!!fis.length,
+      inicio:Ns.map(n=>n.inicio).filter(Boolean).sort((x,y)=>ord(x)<ord(y)?-1:1)[0]||"", fim:Ns.map(n=>n.fim).filter(Boolean).sort((x,y)=>ord(x)<ord(y)?1:-1)[0]||""});
+    if(Ns.every(n=>n.recebida!==undefined)) N.recebida = Ns.every(n=>n.recebida) ? Ns[Ns.length-1].recebida : ""; else delete N.recebida;
+    const junta = rs => { const M = Object.assign({}, rs[0]), mods = {};
+      M.laudos = rs.reduce((a,r)=>a+r.laudos,0); M.valor = r2d(rs.reduce((a,r)=>a+r.valor,0));
+      M.repasse = rs.some(r=>r.repasse===null) ? null : r2d(rs.reduce((a,r)=>a+r.repasse,0));
+      rs.forEach(r=>r.modalidades.forEach(m=>{ const t = mods[m.mod];
+        if(!t){ mods[m.mod] = Object.assign({}, m); return; }
+        t.laudos += m.laudos; t.valor = r2d(t.valor+m.valor); t.at += m.at;
+        t.repasse = (t.repasse===null || m.repasse===null) ? null : r2d(t.repasse+m.repasse); }));
+      M.modalidades = Object.keys(mods).map(k=>mods[k]);
+      M.pct = N.valorLaudos ? M.valor/N.valorLaudos : 0; M.bruto = r2d(N.bruto*M.pct);
+      ["irrf","csrf","iss","liquido"].forEach(k=>{ M[k] = N[k]===null ? null : r2d(N[k]*M.pct); });
+      if(rs.some(r=>r.laudosLista)) M.laudosLista = [].concat(...rs.map(r=>r.laudosLista||[])).sort((x,y)=>ord(x.fim)<ord(y.fim)?-1:1);
+      return M; };
+    if(js[0].resumo){ const g = {}, nomes = [];
+      js.forEach(j=>j.resumo.forEach(r=>{ if(!g[r.nome]){ g[r.nome] = []; nomes.push(r.nome); } g[r.nome].push(r); }));
+      return {nota:N, filtro:js[0].filtro, resumo:nomes.map(n=>junta(g[n])).sort((x,y)=>y.laudos-x.laudos)}; }
+    return {nota:N, medico:junta(js.map(j=>j.medico))};
+  }
+  async function demoBusca(n, medico){
+    if(!n.partes) return posta({action:"demonstrativoMedico", q:{contrato:n.contrato, medicao:n.medicao, medico:medico}}, 23);
+    const js = []; let erro = null;
+    for(const md of n.partes){
+      try{ js.push(await posta({action:"demonstrativoMedico", q:{contrato:n.contrato, medicao:md, medico:medico}}, 23)); }
+      catch(e){ // médico sem laudo numa das medições: vale a outra
+        if(medico.charAt(0)!=="*" && /nao tem laudo/i.test(String((e&&e.message)||e))) erro = e; else throw e; }
+    }
+    if(!js.length) throw erro || new Error("Sem laudos guardados para esta nota.");
+    return demoSoma(js, n.medicao);
+  }
   function demoTela(){
     const el = box(); if(!el) return;
-    const ns = demoNotas;
+    const ns = demoNotas ? demoJuntas(demoNotas) : null;
     // v26 do app (11/12/2026): cada nota diz se já foi recebida; no app antigo o campo não vem.
     const opNota = ns ? ns.map((n,i)=>'<option value="'+i+'">'+esc((n.nf?"NF "+n.nf+" · ":"")+n.contrato+" "+n.medicao+" · "+n.laudos+" laudos"+(n.recebida===undefined?"":n.recebida?" · recebida em "+n.recebida:" · não recebida"))+'</option>').join("") : "";
     el.innerHTML = '<div class="pr-sec">Demonstrativo por médico na nota</div><div class="band">'
@@ -3478,14 +3542,14 @@ const lRel = (function(){
       try{ const j = await posta({action:"demonstrativoNotas"}, 23); demoNotas = j.notas||[]; demoTela(); }
       catch(e){ m.textContent = String((e&&e.message)||e); } });
     if(!$("#dm-nota")) return;
-    const medOps = () => { const n = demoNotas[+$("#dm-nota").value]||{medicos:[]};
+    const medOps = () => { const n = ns[+$("#dm-nota").value]||{medicos:[]};
       $("#dm-med").innerHTML = '<option value="*parceiros">Resumo: todos os médicos parceiros (não sócios)</option><option value="*socios">Resumo: todos os sócios</option><option value="*todos">Resumo: todos os médicos da nota</option>'
         + n.medicos.map(x=>'<option value="'+esc(x.nome)+'">'+esc(x.nome)+' · '+x.laudos+' laudos'+(x.socio?' (sócio)':' (parceiro)')+'</option>').join(""); };
     medOps(); $("#dm-nota").addEventListener("change", medOps);
     $("#dm-gerar").addEventListener("click", async ()=>{ const m=$("#dm-msg"), bt=$("#dm-gerar"); if(bt.disabled) return;
-      const n = demoNotas[+$("#dm-nota").value], quem = $("#dm-med").value;
+      const n = ns[+$("#dm-nota").value], quem = $("#dm-med").value;
       bt.disabled = true; m.textContent = "Montando…";
-      try{ const j = await posta({action:"demonstrativoMedico", q:{contrato:n.contrato, medicao:n.medicao, medico:quem==="*socios"?"*todos":quem}}, 23);
+      try{ const j = await demoBusca(n, quem==="*socios"?"*todos":quem);
         // Resumo dos sócios (07/12/2026): o app devolve todos e a página fica só com os sócios.
         if(quem==="*socios" && j.resumo){ j.resumo = j.resumo.filter(r=>r.socio); j.filtro = "socios"; }
         const ver = $("#dm-ver") ? $("#dm-ver").value : "hosp", interno = ver!=="hosp";
